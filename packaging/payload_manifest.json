@@ -1,0 +1,37 @@
+[
+  {
+    "name": "ShortsStudio-Payload-1.0.0-Core.7z",
+    "size": 124728633,
+    "sha256": "0f79ccdf07f688302ca1ffcc49f961d7b0012cf7ba7cbcca9cb4c1d757491e56",
+    "group": "Core",
+    "seconds": 28.9
+  },
+  {
+    "name": "ShortsStudio-Payload-1.0.0-Model-large.7z",
+    "size": 1461556113,
+    "sha256": "18a8e48851a47332f2c87c3bb7068808980ad8a5e8086658e03e46a4021aba78",
+    "group": "Model-large",
+    "seconds": 55.8
+  },
+  {
+    "name": "ShortsStudio-Payload-1.0.0-Model-small.7z",
+    "size": 441409400,
+    "sha256": "4eb566d35eff7c44883a374229153d059c8874224259197304936a7a454ad30f",
+    "group": "Model-small",
+    "seconds": 16.5
+  },
+  {
+    "name": "ShortsStudio-Payload-1.0.0-CUDA.7z",
+    "size": 471760080,
+    "sha256": "d10b658fa62ccb2452a792c23ac82ca44e986fa59115a0418969f2c13b5ae569",
+    "group": "CUDA",
+    "seconds": 19.9
+  },
+  {
+    "name": "ShortsStudio-Payload-1.0.0-Media.7z",
+    "size": 688238983,
+    "sha256": "42b6f4f5fdeb46bda42a1624f478253607666be480f08c63f92f348ef90e3260",
+    "group": "Media",
+    "seconds": 28.6
+  }
+]

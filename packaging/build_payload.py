@@ -33,6 +33,8 @@ def copy_runtime(dst: Path) -> None:
     shutil.copytree(src, dst, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
 
     sp = dst / "Lib" / "site-packages"
+    # We remove pywin32 (not used by Shorts); its .pth would otherwise fail on import.
+    (sp / "pywin32.pth").unlink(missing_ok=True)
     for name in UNUSED_PACKAGES:
         p = sp / name
         if p.exists():
