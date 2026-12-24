@@ -1,0 +1,51 @@
+{
+  "fps": 30,
+  "source": "video-tools/source/source_papich_pz.mp4",
+  "transcript": "video-tools/inspect/source/transcript_turbo_0_180.json",
+  "source_wav": "video-tools/inspect/source/audio/source_0_180.wav",
+  "total_frames": 5400,
+  "clips": [
+    {
+      "id": "clip_01",
+      "part": 1,
+      "slug": "01_mods",
+      "start_frame": 0,
+      "end_frame": 1793,
+      "topic": "МОДЫ",
+      "quiz": {
+        "question": "Почему Папич всё-таки установил моды?",
+        "options": ["Из-за графики", "Ради сюжета", "Из-за неудобного инвентаря", "Из-за друзей"],
+        "correct": 2,
+        "reveal": 36.5
+      }
+    },
+    {
+      "id": "clip_02",
+      "part": 2,
+      "slug": "02_settings",
+      "start_frame": 1793,
+      "end_frame": 3623,
+      "topic": "НАСТРОЙКИ",
+      "quiz": {
+        "question": "Что автор называет «первым сложным боссом»?",
+        "options": ["Зомби", "Настройки", "Инвентарь", "Голод"],
+        "correct": 1,
+        "reveal": 40.0
+      }
+    },
+    {
+      "id": "clip_03",
+      "part": 3,
+      "slug": "03_cocktail",
+      "start_frame": 3623,
+      "end_frame": 5400,
+      "topic": "КОКТЕЙЛЬ",
+      "quiz": {
+        "question": "Из чего состоял «ядрёный коктейль» героя?",
+        "options": ["Снотворное и кола", "Алкоголь и сок", "Грибы и таблетки", "Крысиный яд и отбеливатель"],
+        "correct": 3,
+        "reveal": 39.0
+      }
+    }
+  ]
+}

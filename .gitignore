@@ -1,0 +1,33 @@
+__pycache__/
+*.py[cod]
+.venv/
+.python313/
+
+# Machine-local runtime data and user content — never commit
+shorts-temp/
+shorts-output/
+video-tools/source/
+video-tools/_unpack/
+video-tools/ffmpeg.zip
+video-tools/npm-cache/
+video-tools/shorts/ui_cache/
+video-tools/shorts/gui_settings.json
+video-tools/shorts/ai_settings.json
+video-tools/shorts/gui_error.log
+video-tools/shorts/link_open.log
+video-tools/shorts/link_agent.log
+video-tools/shorts/link_agent_heartbeat.txt
+video-tools/shorts/link_task.log
+video-tools/shorts/link_url.txt
+
+# Heavy binaries are installed from GitHub Releases, not kept in git
+video-tools/models/
+video-tools/cuda/
+video-tools/bin/
+video-tools/zalipalki/library/
+video-tools/external/
+
+# Installer build products
+packaging/payload/
+packaging/artifacts/
+packaging/*.log
