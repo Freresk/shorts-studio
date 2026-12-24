@@ -35,6 +35,7 @@ import shorts_config as sc
 import short_library
 import layout_preview
 import updater
+import caption_positions as cap_pos
 
 AUTO_SCRIPT = HERE / "auto_shorts.py"
 ASSETS = HERE / "assets"
@@ -548,8 +549,8 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("Shorts Студия — нарезка видео")
         self.setWindowIcon(QIcon(str(ICON_PATH)))
-        self.resize(1360, 930)
-        self.setMinimumSize(1220, 900)
+        self.resize(1360, 990)
+        self.setMinimumSize(1220, 950)
         self.setAcceptDrops(True)
         self.thread = None
         self._link_thread = None
@@ -599,6 +600,8 @@ class MainWindow(QMainWindow):
                 "keep_temp": self.keep_check.isChecked(),
                 "output_dir": self.output_edit.text().strip(),
                 "layout": layout,
+                "subtitle_pos": self.subtitle_combo.currentData() or cap_pos.DEFAULT_SUBTITLE_POS,
+                "webcam": self.webcam_edit.text().strip(),
                 "ai_enabled": self.ai_check.isChecked(),
             }
             sc.SETTINGS_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -624,6 +627,15 @@ class MainWindow(QMainWindow):
         layout = s.get("layout", "classic")
         if layout in self.layout_radios:
             self.layout_radios[layout].setChecked(True)
+        sp = s.get("subtitle_pos") or cap_pos.DEFAULT_SUBTITLE_POS
+        spi = self.subtitle_combo.findData(sp)
+        if spi >= 0:
+            self.subtitle_combo.setCurrentIndex(spi)
+        wc = str(s.get("webcam") or "").strip()
+        if wc:
+            self.webcam_edit.setText(wc)
+            self.webcam_edit.setCursorPosition(0)
+            self.webcam_edit.setToolTip(wc)
         self.ai_check.setChecked(bool(s.get("ai_enabled", False)))
         self._update_ai_hint()
 
@@ -647,7 +659,7 @@ class MainWindow(QMainWindow):
         titles.setSpacing(0)
         title = QLabel("SHORTS СТУДИЯ")
         title.setObjectName("appTitle")
-        sub = QLabel("Нарезка лучших моментов  ·  3 раскладки  ·  крупные субтитры  ·  превью")
+        sub = QLabel("Нарезка лучших моментов  ·  4 раскладки  ·  крупные субтитры  ·  превью")
         sub.setObjectName("appSub")
         titles.addWidget(title)
         titles.addWidget(sub)
@@ -771,6 +783,8 @@ class MainWindow(QMainWindow):
              "Экран поровну: верхняя половина — видео на размытой подложке, нижняя — залипалка"),
             ("blur", "центр + блюр, без залипалки",
              "Исходное видео по центру, сверху и снизу — размытый фон из этого же видео"),
+            ("streamer", "стример: вебка + экран",
+             "Сверху — файл вебки, снизу — экран стримера (основной источник); залипалка не используется"),
         ]
         for key, text, tip in layout_options:
             rb = QRadioButton(text)
@@ -784,13 +798,43 @@ class MainWindow(QMainWindow):
         for rb in self.layout_radios.values():
             rb.toggled.connect(self._on_layout_changed)
 
+        extra_row = QHBoxLayout()
+        extra_row.setSpacing(8)
+        sub_label = QLabel("Субтитры")
+        sub_label.setObjectName("fieldLabel")
+        extra_row.addWidget(sub_label)
+        self.subtitle_combo = QComboBox()
+        for key, label in cap_pos.POSITIONS:
+            self.subtitle_combo.addItem(label, key)
+        self.subtitle_combo.setCurrentIndex(max(0, self.subtitle_combo.findData(cap_pos.DEFAULT_SUBTITLE_POS)))
+        self.subtitle_combo.setToolTip("Где нарисовать субтитры в готовом клипе: снизу, ниже середины или посередине экрана")
+        self.subtitle_combo.currentIndexChanged.connect(self._schedule_layout_preview)
+        extra_row.addWidget(self.subtitle_combo)
+        extra_row.addStretch(1)
+        wc_label = QLabel("Вебка")
+        wc_label.setObjectName("fieldLabel")
+        extra_row.addWidget(wc_label)
+        self.webcam_edit = QLineEdit()
+        self.webcam_edit.setClearButtonEnabled(True)
+        self.webcam_edit.setPlaceholderText("файл вебки — только для раскладки «Стример»")
+        self.webcam_edit.setToolTip("Второй файл: вебка стримера. Верхняя половина клипа; синхронизируется по времени основного видео.")
+        self.webcam_edit.textChanged.connect(self._schedule_layout_preview)
+        self.webcam_edit.setEnabled(False)
+        extra_row.addWidget(self.webcam_edit, 1)
+        self.webcam_btn = QPushButton("Выбрать…")
+        self.webcam_btn.setToolTip("Выбрать файл вебки для формата «Стример»")
+        self.webcam_btn.clicked.connect(self.select_webcam)
+        self.webcam_btn.setEnabled(False)
+        extra_row.addWidget(self.webcam_btn)
+        set_lay.addLayout(extra_row)
+
         opt_row = QHBoxLayout()
         opt_row.setSpacing(10)
         self.keep_check = QCheckBox("Оставить временные файлы для отладки (--keep-temp)")
         opt_row.addWidget(self.keep_check)
         opt_row.addStretch(1)
         self.ai_check = QCheckBox("ИИ-отбор моментов через API")
-        self.ai_check.setToolTip("LLM выбирает лучшие моменты по всей расшифровке. Нужен API-ключ DeepSeek или совместимого сервиса")
+        self.ai_check.setToolTip("LLM выбирает лучшие моменты по всей расшифровке. С тем же API-ключом ИИ пишет название, описание и хэштеги для каждого клипа; без ключа останется локальный черновик.")
         self.ai_check.toggled.connect(self._update_ai_hint)
         opt_row.addWidget(self.ai_check)
         self.ai_cfg_btn = QPushButton("Настроить ИИ…")
@@ -970,8 +1014,13 @@ class MainWindow(QMainWindow):
         return "classic"
 
     def _on_layout_changed(self, *args):
+        layout = self._current_layout()
         if hasattr(self, "zali_combo"):
-            self.zali_combo.setEnabled(self._current_layout() != "blur" and not self._running)
+            self.zali_combo.setEnabled(layout not in ("blur", "streamer") and not self._running)
+        if hasattr(self, "webcam_edit"):
+            can_webcam = layout == "streamer" and not self._running
+            self.webcam_edit.setEnabled(can_webcam)
+            self.webcam_btn.setEnabled(can_webcam)
         self._schedule_layout_preview()
 
     def _schedule_layout_preview(self, *args):
@@ -996,15 +1045,25 @@ class MainWindow(QMainWindow):
                 source_path = p
         zid = self.zali_combo.currentData()
         zpath = None
-        if layout != "blur":
+        if layout in ("classic", "split"):
             use_id = zid or layout_preview.ZALI_DEMO_ID
             zp = ROOT / "video-tools" / "zalipalki" / "library" / f"{use_id}.mp4"
             if zp.exists():
                 zpath = zp
+        webcam_path = None
+        wtext = self.webcam_edit.text().strip().strip('"').strip("'") if hasattr(self, "webcam_edit") else ""
+        if layout == "streamer" and wtext:
+            wp = Path(wtext).expanduser()
+            if not wp.is_absolute():
+                wp = Path.cwd() / wp
+            if wp.exists() and wp.is_file():
+                webcam_path = wp
+        subtitle_pos = self.subtitle_combo.currentData() if hasattr(self, "subtitle_combo") else cap_pos.DEFAULT_SUBTITLE_POS
         try:
             info = layout_preview.make_layout_preview(
                 layout, source_path=source_path, zali_path=zpath,
                 out_path=layout_preview.CACHE / "layout_preview.png",
+                webcam_path=webcam_path, subtitle_pos=subtitle_pos or cap_pos.DEFAULT_SUBTITLE_POS,
             )
             pm = QPixmap(str(info["path"]))
             if not pm.isNull():
@@ -1021,12 +1080,20 @@ class MainWindow(QMainWindow):
                 notes.append("Файл не найден — показан пример кадра.")
             else:
                 notes.append("Пример кадра. Выбери видео — покажу кадр из него.")
-            if layout != "blur":
+            if layout in ("classic", "split"):
                 if zid:
                     ztitle = short_library.PRESET_TITLES.get(zid, str(zid))
                 else:
                     ztitle = short_library.PRESET_TITLES.get(layout_preview.ZALI_DEMO_ID, layout_preview.ZALI_DEMO_ID) + " (пример)"
                 notes.append("Залипалка: " + ztitle + ".")
+            elif layout == "streamer":
+                notes.append("Без залипалки.")
+                if info.get("used_webcam"):
+                    notes.append("Вебка: кадр из выбранного файла.")
+                elif wtext:
+                    notes.append("Файл вебки не найден — показан пример вебки.")
+                else:
+                    notes.append("Вебка не выбрана — показан пример; выбери файл вебки.")
             else:
                 notes.append("Без залипалки.")
             self.layout_source_note.setText(" ".join(notes))
@@ -1078,6 +1145,23 @@ class MainWindow(QMainWindow):
             self.source_edit.setCursorPosition(0)
             self.source_edit.setToolTip(path)
             self._set_status("Выбран файл: " + Path(path).name)
+
+    def select_webcam(self):
+        start_dir = sc.SOURCES_ROOT if sc.SOURCES_ROOT.exists() else Path.home()
+        current = self.webcam_edit.text().strip().strip('"').strip("'")
+        if current:
+            cp = Path(current).expanduser()
+            if cp.parent.exists():
+                start_dir = cp.parent
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Выбери видео вебки для формата «Стример»", str(start_dir),
+            "Видео (*.mp4 *.mkv *.mov *.webm *.avi *.m4v *.ts *.flv *.wmv);;Все файлы (*.*)",
+        )
+        if path:
+            self.webcam_edit.setText(path)
+            self.webcam_edit.setCursorPosition(0)
+            self.webcam_edit.setToolTip(path)
+            self._set_status("Вебка: " + Path(path).name)
 
     def change_output(self):
         old = self.output_edit.text().strip() or str(sc.OUTPUT_ROOT)
@@ -1205,8 +1289,22 @@ class MainWindow(QMainWindow):
                 layout = key
                 break
         args += ["--layout", layout]
+        args += ["--subtitle-pos", self.subtitle_combo.currentData() or cap_pos.DEFAULT_SUBTITLE_POS]
+        if layout == "streamer":
+            wc = self.webcam_edit.text().strip().strip('"').strip("'")
+            if not wc:
+                raise ValueError(
+                    "Для раскладки «Стример» выбери файл вебки — это верхняя панель клипа.\n"
+                    "Основной источник при этом — экран стримера (нижняя панель)."
+                )
+            wp = Path(wc).expanduser()
+            if not wp.is_absolute():
+                wp = Path.cwd() / wp
+            if not wp.exists():
+                raise ValueError("Файл вебки не найден:\n" + str(wp))
+            args += ["--webcam", str(wp)]
         z = self.zali_combo.currentData()
-        if z and layout != "blur":
+        if z and layout not in ("blur", "streamer"):
             args += ["--zalipalki", ",".join([str(z)] * clips)]
         rng = self.ranges_edit.text().strip()
         if rng:
@@ -1258,9 +1356,13 @@ class MainWindow(QMainWindow):
     def _set_controls_enabled(self, enabled: bool):
         for w in (self.start_btn, self.source_edit, self.pick_btn, self.clips_spin, self.length_spin,
                   self.zali_combo, self.lang_combo, self.ranges_edit, self.keep_check, self.change_out_btn,
-                  self.ai_check, self.ai_cfg_btn, *self.layout_radios.values(), self.update_btn):
+                  self.ai_check, self.ai_cfg_btn, *self.layout_radios.values(), self.update_btn,
+                  self.subtitle_combo, self.webcam_edit, self.webcam_btn):
             w.setEnabled(enabled)
-        self.zali_combo.setEnabled(enabled and self._current_layout() != "blur")
+        layout = self._current_layout()
+        self.zali_combo.setEnabled(enabled and layout not in ("blur", "streamer"))
+        self.webcam_edit.setEnabled(enabled and layout == "streamer")
+        self.webcam_btn.setEnabled(enabled and layout == "streamer")
         self.stop_btn.setEnabled(not enabled)
         if not enabled:
             self.preview_btn.setEnabled(False)
@@ -1502,7 +1604,8 @@ class PreviewDialog(QDialog):
         native.setObjectName("hint")
         top.addWidget(native)
         lay.addLayout(top)
-        hint = QLabel("Кадры из готового видео в вертикальном формате. Так клип будет выглядеть в ленте Shorts / TikTok.")
+        hint = QLabel("Кадры из готового видео в вертикальном формате; под каждым — сгенерированное название. "
+                      "В папке клипов лежат `NN_название.txt`, `NN_описание.txt`, `NN_хэштеги.txt` и обложка `превью_NN.jpg` с названием.")
         hint.setObjectName("hint")
         hint.setWordWrap(True)
         lay.addWidget(hint)

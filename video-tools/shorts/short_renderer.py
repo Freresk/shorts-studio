@@ -13,6 +13,7 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from captions import CaptionRenderer, clip_chunks
+from caption_positions import geometry as subtitle_geometry
 
 FFMPEG = os.path.join("video-tools", "bin", "ffmpeg.exe")
 W, H, FPS = 1080, 1920, 30
@@ -28,10 +29,12 @@ CAP_TOP = 440
 CAP_HEIGHT = 410
 FINAL_CRF = "18"
 FINAL_PRESET = "medium"
-LAYOUTS = ("classic", "split", "blur")
+LAYOUTS = ("classic", "split", "blur", "streamer")
 SPLIT_H = 960
 ZAL_CROP_TOP = (ZAL_H - SPLIT_H) // 2
 BLUR_TOP = (H - TOP_H) // 2
+STREAMER_TOP = 960
+STREAMER_BOTTOM = 960
 CAPTION_GEOMETRY = {
     "classic": {"center_y": float(CAP_CENTER_Y), "top": CAP_TOP, "height": CAP_HEIGHT},
     # подписи у стыка панелей 50/50
@@ -54,8 +57,30 @@ def run(cmd, **kw):
     return r
 
 
+def make_streamer_clip(screen_source: str, screen_start: float, webcam_source: str,
+                       webcam_start: float, nframes: int, out_path: str):
+    """1080×1920 base: webcam fills the top half, streamer's screen fills the bottom."""
+    dur = nframes / FPS
+    tail = ["-r", "30", "-frames:v", str(nframes),
+            "-c:v", "libx264", "-preset", "fast", "-crf", "12", "-pix_fmt", "yuv420p", out_path]
+    fc = (
+        "[0:v]fps=30,scale=1080:960:force_original_aspect_ratio=increase:flags=lanczos,"
+        "crop=1080:960,setsar=1,unsharp=5:5:0.35:5:5:0[top];"
+        "[1:v]fps=30,scale=1080:960:force_original_aspect_ratio=increase:flags=lanczos,"
+        "crop=1080:960,setsar=1,unsharp=5:5:0.35:5:5:0[bottom];"
+        "[top][bottom]vstack=inputs=2,format=yuv420p[v]"
+    )
+    cmd = [FFMPEG, "-v", "error", "-y",
+           "-ss", f"{webcam_start:.6f}", "-t", f"{dur + 0.2:.6f}", "-i", webcam_source,
+           "-ss", f"{screen_start:.6f}", "-t", f"{dur + 0.2:.6f}", "-i", screen_source,
+           "-an", "-filter_complex", fc, "-map", "[v]"] + tail
+    run(cmd)
+    return out_path
+
+
 def make_top_clip(source: str, start: float, nframes: int, out_path: str,
-                  start_pad: float = 0.0, layout: str = "classic"):
+                  start_pad: float = 0.0, layout: str = "classic",
+                  webcam: str | None = None, webcam_start: float | None = None):
     """Prepare the video/base for the selected layout.
 
     classic: 1080×608 top panel (as before).
@@ -65,6 +90,12 @@ def make_top_clip(source: str, start: float, nframes: int, out_path: str,
     layout = (layout or "classic").lower()
     if layout not in LAYOUTS:
         raise ValueError("unknown layout: %r" % layout)
+    if layout == "streamer":
+        if not webcam:
+            raise ValueError("для раскладки «Стример» нужен файл вебки")
+        return make_streamer_clip(source, start, webcam,
+                                  start if webcam_start is None else float(webcam_start),
+                                  nframes, out_path)
     dur = nframes / FPS
     base = [FFMPEG, "-v", "error", "-y", "-ss", f"{start:.6f}", "-t", f"{dur + 0.2:.6f}", "-i", source, "-an"]
     tail = ["-r", "30", "-frames:v", str(nframes),
@@ -167,7 +198,7 @@ def render_worker(spec: dict) -> dict:
     layout = (spec.get("layout") or "classic").lower()
     if layout not in LAYOUTS:
         raise ValueError("unknown layout: %r" % layout)
-    geom = CAPTION_GEOMETRY[layout]
+    geom = subtitle_geometry(spec.get("subtitle_pos"))
     t0 = time.time()
     chunks = clip_chunks(transcript_path, clip_start, clip_end)
     renderer = CaptionRenderer(chunks, center_y=geom["center_y"], top=geom["top"], height=geom["height"])

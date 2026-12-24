@@ -30,6 +30,7 @@ ORIG_CWD = Path.cwd()
 os.chdir(ROOT)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import shorts_config as sc
+from caption_positions import normalize as normalize_subtitle_pos
 
 FFMPEG = str(ROOT / "video-tools" / "bin" / "ffmpeg.exe")
 FFPROBE = str(ROOT / "video-tools" / "bin" / "ffprobe.exe")
@@ -42,6 +43,7 @@ LAYOUT_TITLES = {
     "classic": "25 на 75 + залипалка: видео сверху + залипалка снизу",
     "split": "50/50: видео и залипалка поровну",
     "blur": "без залипалки: видео в центре на размытом фоне",
+    "streamer": "стример: вебка сверху + экран стримера снизу",
 }
 
 
@@ -67,7 +69,7 @@ def run(cmd, env=None, timeout=None, text=False):
     return r
 
 
-def probe_local(path: Path) -> dict:
+def probe_local(path: Path, require_audio: bool = True) -> dict:
     r = run([FFPROBE, "-v", "error", "-show_entries",
              "format=duration:stream=index,codec_type,width,height,r_frame_rate,duration", "-of", "json", str(path)], text=True)
     info = json.loads(r.stdout)
@@ -76,7 +78,7 @@ def probe_local(path: Path) -> dict:
     a = [s for s in info.get("streams", []) if s.get("codec_type") == "audio"]
     if not v:
         raise RuntimeError("в файле нет видеодорожки: " + str(path))
-    if not a:
+    if require_audio and not a:
         raise RuntimeError("в файле нет аудиодорожки (без речи субтитры и поиск моментов не работают): " + str(path))
     return {"duration": dur, "width": v[0].get("width"), "height": v[0].get("height"),
             "r_frame_rate": v[0].get("r_frame_rate")}
@@ -252,12 +254,13 @@ def align_selections(selected, duration: float):
 # ---------------------------------------------------------------------------
 def _prep_one(args):
     from short_renderer import make_top_clip, make_clip_audio
-    i, src, local_start, nframes, cdir, layout = args
+    i, src, local_start, nframes, cdir, layout, webcam, webcam_start = args
     cdir = Path(cdir)
     cdir.mkdir(parents=True, exist_ok=True)
     top = cdir / "top.mp4"
     audio = cdir / "audio.wav"
-    make_top_clip(str(src), float(local_start), int(nframes), str(top), layout=layout)
+    make_top_clip(str(src), float(local_start), int(nframes), str(top), layout=layout,
+                  webcam=webcam, webcam_start=webcam_start)
     make_clip_audio(str(src), float(local_start), int(nframes), str(audio))
     return i, str(top), str(audio)
 
@@ -292,21 +295,44 @@ def make_preview_frame(clips, out_path: Path):
     n = len(frames)
     cols = min(n, 4)
     rows = (n + cols - 1) // cols
+    cell_h = th + 96
     W = margin * 2 + tw * cols + gap * (cols - 1)
-    H = top + rows * (th + 56) + 8
+    H = top + rows * cell_h + 8
     canvas = Image.new("RGB", (W, H), (7, 16, 39))
     d = ImageDraw.Draw(canvas)
     headline = "АВТОНАРЕЗКА SHORTS  •  ПРЕВЬЮ" if W >= 700 else "SHORTS  •  ПРЕВЬЮ"
     d.text((margin, 18), headline, font=font("Bold", 22), fill=(190, 207, 255))
+    def wrap_title(text, fnt, max_w, max_lines=2):
+        out, cur = [], ""
+        for word in str(text).split():
+            cand = (cur + " " + word).strip()
+            if cur and d.textlength(cand, font=fnt) > max_w:
+                out.append(cur)
+                cur = word
+                if len(out) >= max_lines:
+                    break
+            else:
+                cur = cand
+        if cur and len(out) < max_lines:
+            out.append(cur)
+        if out and len(out) == max_lines and len(" ".join(out).split()) < len(str(text).split()):
+            out[-1] = out[-1].rstrip(" .,;:—-") + "…"
+        return out
+
     for i, (im, c) in enumerate(frames):
         row, col = divmod(i, cols)
         x = margin + col * (tw + gap)
-        y = top + row * (th + 56)
+        y = top + row * cell_h
         im = im.resize((tw, th), Image.Resampling.LANCZOS)
         canvas.paste(im, (x, y))
         d.rounded_rectangle((x - 2, y - 2, x + tw + 1, y + th + 1), radius=8, outline=(91, 137, 241), width=2)
+        title = str(c.get("title") or f"Клип #{c['index']}").strip()
+        f_title = font("Bold", 17)
+        for li, line in enumerate(wrap_title(title, f_title, tw - 16, 2)):
+            d.text((x + tw // 2, y + th + 18 + li * 22), line, font=f_title,
+                   fill=(239, 244, 255), anchor="mm")
         label = f"#{c['index']}  •  {fmt_time(c['clip_start'])}–{fmt_time(c['clip_end'])}"
-        d.text((x + tw // 2, y + th + 27), label, font=font("Bold", 20), fill=(255, 222, 100), anchor="mm")
+        d.text((x + tw // 2, y + th + 72), label, font=font("Medium", 14), fill=(255, 222, 100), anchor="mm")
         try:
             (out.parent / f"_thumb_{c['index']}.png").unlink()
         except Exception:
@@ -328,6 +354,8 @@ def write_job_readme(out_dir: Path, source_meta: dict, clips: list[dict], layout
         lines.append("Клипы ищутся автоматически по всей расшифровке. Видео — по центру, сверху и снизу — размытый фон из этого же видео; без залипалки.")
     elif layout == "split":
         lines.append("Клипы ищутся автоматически по всей расшифровке. Экран разделён 50/50: верхняя половина — видео (в размытой подложке), нижняя — залипалка; субтитры у стыка.")
+    elif layout == "streamer":
+        lines.append("Клипы ищутся автоматически по всей расшифровке. Формат стримера: сверху — вебка (второй файл), снизу — экран стримера (основной источник); без залипалки. Звук — из основного источника.")
     else:
         lines.append("Клипы ищутся автоматически по всей расшифровке; границы — по паузам и предложениям. "
                      "Верх — исходное видео, низ — залипалка из локального кэша, на стыке — кинетические субтитры.")
@@ -340,6 +368,15 @@ def write_job_readme(out_dir: Path, source_meta: dict, clips: list[dict], layout
     for c in clips:
         if c.get("first"):
             lines.append(f"- **#{c['index']}:** {c['first']}")
+    lines += ["", "## Название, описание и хэштеги", ""]
+    for c in clips:
+        if not c.get("title"):
+            continue
+        lines += [f"### #{c['index']} — {c['title']}", "", "**Описание:**", "", str(c.get("description") or ""), "",
+                  "**Хэштеги:** " + " ".join(c.get("hashtags") or []), ""]
+        if c.get("preview_file"):
+            lines.append("**Превью с названием:** `" + str(c["preview_file"]) + "`")
+            lines.append("")
     lines += ["", "Формат: 1080×1920, 30 fps, H.264/AAC. Звук — оригинальный. "
               "Временные файлы, лишние кандидаты и промежуточные рендеры после работы удалены."]
     (out_dir / "описание.md").write_text("\n".join(lines), encoding="utf-8")
@@ -374,9 +411,23 @@ def run_job(args) -> int:
     import short_library
 
     layout = (getattr(args, "layout", None) or "classic").lower()
-    if layout not in ("classic", "split", "blur"):
+    if layout not in ("classic", "split", "blur", "streamer"):
         raise RuntimeError("неизвестная раскладка: " + str(layout))
+    subtitle_pos = normalize_subtitle_pos(getattr(args, "subtitle_pos", None))
+    webcam_path = None
+    if layout == "streamer":
+        raw_webcam = (getattr(args, "webcam", None) or "").strip().strip('"').strip("'")
+        if not raw_webcam:
+            raise RuntimeError("Для раскладки «Стример» выбери файл вебки (--webcam).")
+        wp = Path(raw_webcam).expanduser()
+        if not wp.is_absolute():
+            wp = ORIG_CWD / wp
+        wp = wp.resolve()
+        if not wp.exists() or not wp.is_file():
+            raise RuntimeError("Файл вебки не найден: " + str(wp))
+        webcam_path = wp
     say("  раскладка: " + LAYOUT_TITLES.get(layout, layout))
+    say("  субтитры: " + subtitle_pos)
 
     TEMP_ROOT.mkdir(parents=True, exist_ok=True)
     cleanup_temp_root()
@@ -481,6 +532,15 @@ def run_job(args) -> int:
         selected = align_selections(selected, duration)
         if not selected:
             raise RuntimeError("не удалось получить пригодные окна для клипов")
+        if webcam_path is not None:
+            wmeta = probe_local(webcam_path, require_audio=False)
+            need = max(float(r["clip_end"]) for r in selected)
+            if float(wmeta["duration"]) + 0.25 < need:
+                raise RuntimeError(
+                    "Файл вебки короче выбранных моментов: вебка "
+                    f"{fmt_time(wmeta['duration'])}, нужен момент до {fmt_time(need)}."
+                )
+            say(f"  вебка: {webcam_path.name} • {fmt_time(wmeta['duration'])} • синхронизация по времени источника")
         if twitch is not None:
             say(f"  скачиваю только выбранные сегменты Twitch: {len(selected)} шт. ...")
             parts = twitch.get_clip_sources([(r["clip_start"], r["clip_end"]) for r in selected])
@@ -509,9 +569,12 @@ def run_job(args) -> int:
             for k, r in enumerate(rows[:args.show_candidates], 1):
                 say(f"    {k:2d}. {fmt_time(r['start'])}–{fmt_time(r['end'])}  {r['score']:6.2f}  {(r.get('first') or '')[:90]}")
 
-        if layout == "blur":
+        if layout in ("blur", "streamer"):
             zalis = [None] * len(selected)
-            say("[4/7] Раскладка без залипалки (видео в центре + блюр) — выбирать нечего.")
+            if layout == "blur":
+                say("[4/7] Раскладка без залипалки (видео в центре + блюр) — выбирать нечего.")
+            else:
+                say("[4/7] Формат стримера (вебка + экран) — залипалка не используется.")
         else:
             say("[4/7] Беру залипалки из кэша...")
             entries = short_library.get_library()
@@ -530,7 +593,9 @@ def run_job(args) -> int:
             else:
                 src = str(local_source)
                 local_start = r["clip_start"]
-            prep.append((i, src, local_start, r["nframes"], cdir, layout))
+            prep.append((i, src, local_start, r["nframes"], cdir, layout,
+                         str(webcam_path) if webcam_path is not None else None,
+                         float(r["clip_start"]) if webcam_path is not None else 0.0))
         prepared = {}
         with ThreadPoolExecutor(max_workers=min(len(prep), 3)) as ex:
             futs = [ex.submit(_prep_one, p) for p in prep]
@@ -547,7 +612,7 @@ def run_job(args) -> int:
                 "clip_end": r["clip_end"], "transcript_path": str(transcript_path.resolve()),
                 "top_path": top, "audio_path": aud,
                 "zali_path": str(Path(z["file"]).resolve()) if z else "",
-                "label": f"#{i}", "layout": layout,
+                "label": f"#{i}", "layout": layout, "subtitle_pos": subtitle_pos,
             })
         t_r = time.time()
         workers = max(1, min(len(specs), args.jobs or 3))
@@ -576,7 +641,17 @@ def run_job(args) -> int:
                 "zalipalka": z["id"] if z else None,
                 "zalipalka_title": z["title"] if z else "— (без залипалки)",
                 "ai": bool(r.get("ai")), "llm_title": r.get("llm_title") or "",
+                "text": r.get("text") or "",
             })
+        try:
+            import publish_meta
+            pub_lines, pub_note = publish_meta.generate_metadata(clips_meta, source_meta)
+            say("  " + pub_note)
+            for pline in pub_lines:
+                say(pline)
+            publish_meta.write_publication_files(clips_meta, result_dir)
+        except Exception as e:
+            say("  (названия/описания/превью с названием не сделаны: %s)" % str(e)[:250])
         try:
             make_preview_frame(clips_meta, result_dir / "превью.jpg")
         except Exception as e:
@@ -586,10 +661,14 @@ def run_job(args) -> int:
             "created": datetime.now().isoformat(timespec="seconds"),
             "source": source_meta,
             "layout": layout,
+            "subtitle_pos": subtitle_pos,
+            "webcam": webcam_path.name if webcam_path is not None else None,
+            "publish_meta_ai": any(bool(c.get("meta_ai")) for c in clips_meta),
             "selection_mode": "manual" if args.ranges else ("auto-llm" if ai_used else "auto-smart"),
             "ai_used": ai_used,
-            "clips": [{**{k: v for k, v in c.items() if k != "file"}, "file": c["file"].name} for c in clips_meta],
-            "subtitles": "word-level captions, yellow active word, centered on the seam / below the central video",
+            "clips": [{**{k: v for k, v in c.items() if k not in ("file", "text")}, "file": c["file"].name}
+                      for c in clips_meta],
+            "subtitles": "word-level captions, yellow active word; position: " + subtitle_pos,
             "zalipalki_library_license": "MIT — yurchik228336/zalipalki",
         }
         (result_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -666,8 +745,12 @@ def main():
     ap.add_argument("--zalipalki", default=None, help="через запятую id/названия залипалок; по умолчанию случайные разные")
     ap.add_argument("--seed", type=int, default=None, help="сид случайного выбора залипалок")
     ap.add_argument("--ranges", default=None, help='ручные диапазоны: "0:30-1:30, 10:00-11:00"')
-    ap.add_argument("--layout", choices=["classic", "split", "blur"], default="classic",
-                    help="раскладка: classic — 25/75 видео+залипалка (как раньше); split — 50/50; blur — без залипалки, видео в центре на блюре")
+    ap.add_argument("--layout", choices=["classic", "split", "blur", "streamer"], default="classic",
+                    help="раскладка: classic — 25/75 видео+залипалка; split — 50/50; blur — без залипалки, видео в центре на блюре; streamer — вебка сверху + экран стримера снизу (нужен --webcam)")
+    ap.add_argument("--webcam", default=None,
+                    help="файл вебки для раскладки streamer; синхронизируется с основным видео по времени источника")
+    ap.add_argument("--subtitle-pos", choices=["bottom", "below_middle", "middle"], default="below_middle",
+                    help="вертикальное положение субтитров: bottom — снизу; below_middle — ниже середины; middle — посередине")
     ap.add_argument("--ai", action="store_true", help="ИИ-отбор моментов через OpenAI-совместимый API (настройки в ai_settings.json)")
     ap.add_argument("--output-dir", default=None, help="куда сохранять готовые клипы (по умолчанию — Рабочий стол\\Shorts\\Готовые)")
     ap.add_argument("--keep-temp", action="store_true", help="не удалять временные файлы (для отладки)")

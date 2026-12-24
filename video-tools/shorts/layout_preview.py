@@ -11,6 +11,7 @@ import subprocess
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+import caption_positions as cap_pos
 
 ROOT = Path(__file__).resolve().parents[2]
 FFMPEG = str(ROOT / "video-tools" / "bin" / "ffmpeg.exe")
@@ -30,13 +31,14 @@ TITLES = {
     "classic": "25 НА 75 + ЗАЛИПАЛКА",
     "split": "50 / 50",
     "blur": "ЦЕНТР + БЛЮР",
+    "streamer": "СТРИМЕР: ВЕБКА + ЭКРАН",
 }
 DESCRIPTIONS = {
     "classic": "Видео сверху, залипалка снизу.\nСубтитры крупно на стыке.",
     "split": "Экран поровну: сверху видео 16:9 на размытой подложке,\nснизу залипалка. Субтитры на стыке.",
     "blur": "Без залипалки: видео по центру,\nсверху и снизу — размытый фон из него же.\nСубтитры под видео.",
+    "streamer": "Вебка сверху, экран стримера снизу.\nЗалипалка не используется; звук — из основного видео.",
 }
-CAPTION_CENTERS = {"classic": 324, "split": 490, "blur": 652}
 
 
 def _run(cmd):
@@ -83,6 +85,33 @@ def ensure_demo_assets() -> tuple[Path, Path]:
     return frame, zali
 
 
+def ensure_demo_webcam() -> Path:
+    """Neutral placeholder for the webcam panel until a webcam file is selected."""
+    out = ASSETS / "demo_webcam.jpg"
+    if out.exists():
+        return out
+    ASSETS.mkdir(parents=True, exist_ok=True)
+    w, h = 960, 540
+    im = Image.new("RGB", (w, h), (11, 24, 48))
+    d = ImageDraw.Draw(im)
+    for y in range(h):
+        k = y / h
+        d.line([(0, y), (w, y)], fill=(int(16 + 15 * k), int(33 + 22 * k), int(68 + 32 * k)))
+    d.ellipse((w // 2 - 95, 115, w // 2 + 95, 305), fill=(28, 53, 96), outline=(91, 128, 190), width=5)
+    d.ellipse((w // 2 - 43, 170, w // 2 - 11, 203), fill=(160, 187, 236))
+    d.ellipse((w // 2 + 11, 170, w // 2 + 43, 203), fill=(160, 187, 236))
+    d.arc((w // 2 - 46, 200, w // 2 + 46, 270), 15, 165, fill=(160, 187, 236), width=7)
+    d.rounded_rectangle((w // 2 - 175, 318, w // 2 + 175, 510), radius=80, fill=(28, 53, 96),
+                        outline=(91, 128, 190), width=5)
+    try:
+        f_big = ImageFont.truetype(str(FONTS / "Montserrat-Black.ttf"), 32)
+    except Exception:
+        f_big = ImageFont.load_default()
+    d.text((w // 2, 472), "ВЕБКА · ПРИМЕР", font=f_big, fill=(255, 211, 64), anchor="mm")
+    im.save(out, quality=90)
+    return out
+
+
 def _blur_cover(im: Image.Image, size: tuple[int, int], dim: float = 0.78) -> Image.Image:
     bg = ImageOps.fit(im, size, method=Image.Resampling.BILINEAR)
     # blur on a smaller copy — much faster and smooth enough for a preview
@@ -92,7 +121,7 @@ def _blur_cover(im: Image.Image, size: tuple[int, int], dim: float = 0.78) -> Im
     return Image.blend(Image.new("RGB", size, (0, 0, 0)), bg, dim)
 
 
-def _draw_sample_caption(img: Image.Image, layout: str):
+def _draw_sample_caption(img: Image.Image, layout: str, subtitle_pos: str = cap_pos.DEFAULT_SUBTITLE_POS):
     """Show the same style/position as real captions: white words + yellow active word."""
     font_path = FONTS / "Montserrat-Black.ttf"
     try:
@@ -108,7 +137,7 @@ def _draw_sample_caption(img: Image.Image, layout: str):
         [("СУБТИТРЫ", white)],
     ]
     line_h = 44
-    cy = CAPTION_CENTERS.get(layout, 324)
+    cy = cap_pos.geometry(subtitle_pos)["center_y"] * (H / 1920.0)
     y = cy - line_h  # two lines
     for parts in lines:
         total = sum(d.textlength(t, font=font) for t, _ in parts)
@@ -122,7 +151,9 @@ def _draw_sample_caption(img: Image.Image, layout: str):
 def make_layout_preview(layout: str, source_path: str | Path | None = None,
                         zali_path: str | Path | None = None,
                         out_path: str | Path | None = None,
-                        frame_cache: dict | None = None) -> dict:
+                        frame_cache: dict | None = None,
+                        webcam_path: str | Path | None = None,
+                        subtitle_pos: str = cap_pos.DEFAULT_SUBTITLE_POS) -> dict:
     """Render a 540×960 example of `layout` and return info for the GUI.
 
     Returns {"path": Path, "used_source": bool, "used_zali": bool, "title": ..., "description": ...}.
@@ -155,7 +186,7 @@ def make_layout_preview(layout: str, source_path: str | Path | None = None,
 
     zali_used = False
     zp = None
-    if layout != "blur":
+    if layout in ("classic", "split"):
         if zali_path:
             zpp = Path(zali_path)
             if zpp.exists() and zpp.is_file():
@@ -174,6 +205,28 @@ def make_layout_preview(layout: str, source_path: str | Path | None = None,
     frame = Image.open(frame_path).convert("RGB")
     zali = Image.open(zp).convert("RGB") if zp is not None else None
 
+    webcam_used = False
+    webcam_img = None
+    if layout == "streamer":
+        wpath = ensure_demo_webcam()
+        if webcam_path:
+            wpp = Path(webcam_path)
+            if wpp.exists() and wpp.is_file():
+                key = ("webcam", str(wpp), wpp.stat().st_mtime_ns)
+                if frame_cache is not None and key in frame_cache:
+                    wpath = frame_cache[key]
+                else:
+                    tmpc = CACHE / "webcam_frame.jpg"
+                    if _extract_frame(wpp, tmpc, 2.5, (960, 540)):
+                        wpath = tmpc
+                        webcam_used = True
+                        if frame_cache is not None:
+                            frame_cache[key] = tmpc
+        try:
+            webcam_img = Image.open(wpath).convert("RGB")
+        except Exception:
+            webcam_img = Image.open(ensure_demo_webcam()).convert("RGB")
+
     canvas = Image.new("RGB", (W, H), (5, 10, 22))
     if layout == "classic":
         fg = ImageOps.fit(frame, (W, VIDEO_H), method=Image.Resampling.LANCZOS)
@@ -187,13 +240,19 @@ def make_layout_preview(layout: str, source_path: str | Path | None = None,
         canvas.paste(bg, (0, 0))
         canvas.paste(fg, (0, SPLIT_VIDEO_Y))
         canvas.paste(z, (0, SPLIT_TOP))
-    else:
+    elif layout == "blur":
         bg = _blur_cover(frame, (W, H), 0.74)
         fg = ImageOps.fit(frame, (W, VIDEO_H), method=Image.Resampling.LANCZOS)
         canvas.paste(bg, (0, 0))
         canvas.paste(fg, (0, BLUR_VIDEO_Y))
 
-    _draw_sample_caption(canvas, layout)
+    if layout == "streamer":
+        top = ImageOps.fit(webcam_img, (W, SPLIT_TOP), method=Image.Resampling.LANCZOS)
+        bottom = ImageOps.fit(frame, (W, H - SPLIT_TOP), method=Image.Resampling.LANCZOS)
+        canvas.paste(top, (0, 0))
+        canvas.paste(bottom, (0, SPLIT_TOP))
+
+    _draw_sample_caption(canvas, layout, subtitle_pos)
 
     # rounded phone-like corners + thin bezel + little notch
     rgba = canvas.convert("RGBA")
@@ -206,12 +265,13 @@ def make_layout_preview(layout: str, source_path: str | Path | None = None,
     rgba.save(out)
     return {
         "path": out, "used_source": used_source, "used_zali": zali_used,
+        "used_webcam": webcam_used,
         "title": TITLES[layout], "description": DESCRIPTIONS[layout],
     }
 
 
 if __name__ == "__main__":
     os.chdir(ROOT)
-    for lay in ("classic", "split", "blur"):
+    for lay in ("classic", "split", "blur", "streamer"):
         info = make_layout_preview(lay, out_path=CACHE / f"layout_{lay}.png")
         print(lay, info["path"], info["used_source"], info["used_zali"])

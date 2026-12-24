@@ -1,6 +1,6 @@
-# Сборка релиза
+﻿# Сборка релиза
 
-Эти скрипты использовались для сборки `ShortsStudio-Setup-1.0.0.exe`. Толстые
+Эти скрипты использовались для сборки `ShortsStudio-Setup-1.1.0.exe`. Толстые
 компоненты (`.python313`, модели Whisper, CUDA, залипалки, ffmpeg, yt-dlp) в git
 не входят — установщик скачивает их из GitHub Release.
 
@@ -16,10 +16,11 @@
    `packaging/artifacts` и `payload_manifest.json`.
 4. Установить Inno Setup 6.7+ и поправить путь к `ISCC.exe` в
    `packaging/make_online_iss.py`, затем `python packaging/make_online_iss.py`.
-5. Опубликовать тег `v1.0.0` и прикрепить к релизу все файлы из
-   `packaging/artifacts` (`ShortsStudio-Setup-1.0.0.exe`, пять
-   `ShortsStudio-Payload-1.0.0-*.7z`, `SHA256SUMS.txt`).
+5. Опубликовать тег `v1.1.0` и прикрепить к релизу все файлы из
+   `packaging/artifacts` (`ShortsStudio-Setup-1.1.0.exe`, пять
+   `ShortsStudio-Payload-1.1.0-*.7z`, `SHA256SUMS.txt`).
 
 Онлайн-установщик при запуске скачивает архивы payload из этого же релиза и
 проверяет SHA-256. Приложение ищет обновления через
 `https://api.github.com/repos/Freresk/shorts-studio/releases/latest`.
+
