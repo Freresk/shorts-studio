@@ -14,16 +14,13 @@ from PIL import Image
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from captions import CaptionRenderer, clip_chunks
 from caption_positions import geometry as subtitle_geometry
+from video_zoom import normalize as normalize_zoom
 
 FFMPEG = os.path.join("video-tools", "bin", "ffmpeg.exe")
 W, H, FPS = 1080, 1920, 30
 TOP_H = 608
 ZAL_H = 1312
 TOP_W = W
-TOP_FILTER = (
-    f"fps=30,scale={TOP_W}:{TOP_H}:force_original_aspect_ratio=increase:flags=lanczos,"
-    f"crop={TOP_W}:{TOP_H},unsharp=5:5:0.45:5:5:0"
-)
 CAP_CENTER_Y = 648.0
 CAP_TOP = 440
 CAP_HEIGHT = 410
@@ -57,19 +54,33 @@ def run(cmd, **kw):
     return r
 
 
+def _fill_filter(w: int, h: int, zoom: float = 1.0, sharpen: float = 0.45) -> str:
+    """Fill w×h without distortion, then optionally zoom into the centre."""
+    z = normalize_zoom(zoom)
+    parts = [
+        f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos",
+        f"crop={w}:{h}",
+    ]
+    if z > 1.0001:
+        zw = max(w, int(round(w * z)))
+        zh = max(h, int(round(h * z)))
+        parts += [f"scale={zw}:{zh}:flags=lanczos", f"crop={w}:{h}"]
+    parts += ["setsar=1", f"unsharp=5:5:0.{int(round(sharpen * 100))}:5:5:0"]
+    return ",".join(parts)
+
+
 def make_streamer_clip(screen_source: str, screen_start: float, webcam_source: str,
-                       webcam_start: float, nframes: int, out_path: str):
+                       webcam_start: float, nframes: int, out_path: str, zoom: float = 1.0):
     """1080×1920 base: webcam fills the top half, streamer's screen fills the bottom."""
     dur = nframes / FPS
     tail = ["-r", "30", "-frames:v", str(nframes),
             "-c:v", "libx264", "-preset", "fast", "-crf", "12", "-pix_fmt", "yuv420p", out_path]
-    fc = (
-        "[0:v]fps=30,scale=1080:960:force_original_aspect_ratio=increase:flags=lanczos,"
-        "crop=1080:960,setsar=1,unsharp=5:5:0.35:5:5:0[top];"
-        "[1:v]fps=30,scale=1080:960:force_original_aspect_ratio=increase:flags=lanczos,"
-        "crop=1080:960,setsar=1,unsharp=5:5:0.35:5:5:0[bottom];"
-        "[top][bottom]vstack=inputs=2,format=yuv420p[v]"
-    )
+    top_filter = ("scale=1080:960:force_original_aspect_ratio=increase:flags=lanczos,"
+                  "crop=1080:960,setsar=1,unsharp=5:5:0.35:5:5:0")
+    bottom_filter = _fill_filter(1080, 960, zoom, 0.35)
+    fc = (f"[0:v]fps=30,{top_filter}[top];"
+          f"[1:v]fps=30,{bottom_filter}[bottom];"
+          "[top][bottom]vstack=inputs=2,format=yuv420p[v]")
     cmd = [FFMPEG, "-v", "error", "-y",
            "-ss", f"{webcam_start:.6f}", "-t", f"{dur + 0.2:.6f}", "-i", webcam_source,
            "-ss", f"{screen_start:.6f}", "-t", f"{dur + 0.2:.6f}", "-i", screen_source,
@@ -80,7 +91,8 @@ def make_streamer_clip(screen_source: str, screen_start: float, webcam_source: s
 
 def make_top_clip(source: str, start: float, nframes: int, out_path: str,
                   start_pad: float = 0.0, layout: str = "classic",
-                  webcam: str | None = None, webcam_start: float | None = None):
+                  webcam: str | None = None, webcam_start: float | None = None,
+                  zoom: float = 1.0):
     """Prepare the video/base for the selected layout.
 
     classic: 1080×608 top panel (as before).
@@ -95,15 +107,14 @@ def make_top_clip(source: str, start: float, nframes: int, out_path: str,
             raise ValueError("для раскладки «Стример» нужен файл вебки")
         return make_streamer_clip(source, start, webcam,
                                   start if webcam_start is None else float(webcam_start),
-                                  nframes, out_path)
+                                  nframes, out_path, zoom=zoom)
     dur = nframes / FPS
     base = [FFMPEG, "-v", "error", "-y", "-ss", f"{start:.6f}", "-t", f"{dur + 0.2:.6f}", "-i", source, "-an"]
     tail = ["-r", "30", "-frames:v", str(nframes),
             "-c:v", "libx264", "-preset", "fast", "-crf", "12", "-pix_fmt", "yuv420p", out_path]
-    fg_filter = ("[fg]scale=1080:608:force_original_aspect_ratio=increase:flags=lanczos,"
-                 "crop=1080:608,unsharp=5:5:0.45:5:5:0[fgv];")
+    fg_filter = "[fg]" + _fill_filter(1080, 608, zoom, 0.45) + "[fgv];"
     if layout == "classic":
-        cmd = base + ["-vf", TOP_FILTER] + tail
+        cmd = base + ["-vf", "fps=30," + _fill_filter(TOP_W, TOP_H, zoom, 0.45)] + tail
     elif layout == "split":
         # small blurred cover for the top half, then the visible 16:9 video centered in it
         bg = ("[bg]scale=135:120:force_original_aspect_ratio=increase:flags=bicubic,crop=135:120,"

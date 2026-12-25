@@ -1,4 +1,4 @@
 APP_NAME = "Shorts Студия"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 GITHUB_OWNER = "Freresk"
 GITHUB_REPO = "shorts-studio"

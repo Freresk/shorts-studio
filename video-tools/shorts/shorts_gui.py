@@ -36,6 +36,7 @@ import short_library
 import layout_preview
 import updater
 import caption_positions as cap_pos
+import video_zoom as vz
 
 AUTO_SCRIPT = HERE / "auto_shorts.py"
 ASSETS = HERE / "assets"
@@ -601,6 +602,7 @@ class MainWindow(QMainWindow):
                 "output_dir": self.output_edit.text().strip(),
                 "layout": layout,
                 "subtitle_pos": self.subtitle_combo.currentData() or cap_pos.DEFAULT_SUBTITLE_POS,
+                "zoom": round(self.zoom_spin.value() / 100.0, 2),
                 "webcam": self.webcam_edit.text().strip(),
                 "ai_enabled": self.ai_check.isChecked(),
             }
@@ -631,6 +633,11 @@ class MainWindow(QMainWindow):
         spi = self.subtitle_combo.findData(sp)
         if spi >= 0:
             self.subtitle_combo.setCurrentIndex(spi)
+        try:
+            zoom_val = float(s.get("zoom", vz.DEFAULT_ZOOM))
+        except (TypeError, ValueError):
+            zoom_val = vz.DEFAULT_ZOOM
+        self.zoom_spin.setValue(int(round(vz.normalize(zoom_val) * 100)))
         wc = str(s.get("webcam") or "").strip()
         if wc:
             self.webcam_edit.setText(wc)
@@ -810,13 +817,27 @@ class MainWindow(QMainWindow):
         self.subtitle_combo.setToolTip("Где нарисовать субтитры в готовом клипе: снизу, ниже середины или посередине экрана")
         self.subtitle_combo.currentIndexChanged.connect(self._schedule_layout_preview)
         extra_row.addWidget(self.subtitle_combo)
+        zoom_label = QLabel("Зум")
+        zoom_label.setObjectName("fieldLabel")
+        extra_row.addWidget(zoom_label)
+        self.zoom_spin = QSpinBox()
+        self.zoom_spin.setRange(int(vz.MIN_ZOOM * 100), int(vz.MAX_ZOOM * 100))
+        self.zoom_spin.setSingleStep(5)
+        self.zoom_spin.setValue(int(vz.DEFAULT_ZOOM * 100))
+        self.zoom_spin.setSuffix(" %")
+        self.zoom_spin.setToolTip(
+            "Приближение исходного видео: 100% — без приближения, 150% — в 1,5 раза ближе к центру, максимум 300%. "
+            "Залипалка и субтитры не меняются; в формате стримера приближается экран (нижняя панель)."
+        )
+        self.zoom_spin.valueChanged.connect(self._schedule_layout_preview)
+        extra_row.addWidget(self.zoom_spin)
         extra_row.addStretch(1)
         wc_label = QLabel("Вебка")
         wc_label.setObjectName("fieldLabel")
         extra_row.addWidget(wc_label)
         self.webcam_edit = QLineEdit()
         self.webcam_edit.setClearButtonEnabled(True)
-        self.webcam_edit.setPlaceholderText("файл вебки — только для раскладки «Стример»")
+        self.webcam_edit.setPlaceholderText("файл вебки")
         self.webcam_edit.setToolTip("Второй файл: вебка стримера. Верхняя половина клипа; синхронизируется по времени основного видео.")
         self.webcam_edit.textChanged.connect(self._schedule_layout_preview)
         self.webcam_edit.setEnabled(False)
@@ -1059,11 +1080,13 @@ class MainWindow(QMainWindow):
             if wp.exists() and wp.is_file():
                 webcam_path = wp
         subtitle_pos = self.subtitle_combo.currentData() if hasattr(self, "subtitle_combo") else cap_pos.DEFAULT_SUBTITLE_POS
+        zoom = self.zoom_spin.value() / 100.0 if hasattr(self, "zoom_spin") else vz.DEFAULT_ZOOM
         try:
             info = layout_preview.make_layout_preview(
                 layout, source_path=source_path, zali_path=zpath,
                 out_path=layout_preview.CACHE / "layout_preview.png",
                 webcam_path=webcam_path, subtitle_pos=subtitle_pos or cap_pos.DEFAULT_SUBTITLE_POS,
+                zoom=zoom,
             )
             pm = QPixmap(str(info["path"]))
             if not pm.isNull():
@@ -1096,6 +1119,8 @@ class MainWindow(QMainWindow):
                     notes.append("Вебка не выбрана — показан пример; выбери файл вебки.")
             else:
                 notes.append("Без залипалки.")
+            if zoom > 1.005:
+                notes.append(f"Приближение: {int(round(zoom * 100))}%.")
             self.layout_source_note.setText(" ".join(notes))
         except Exception as e:
             self.layout_source_note.setText("Не получилось собрать превью: " + str(e)[:120])
@@ -1290,6 +1315,7 @@ class MainWindow(QMainWindow):
                 break
         args += ["--layout", layout]
         args += ["--subtitle-pos", self.subtitle_combo.currentData() or cap_pos.DEFAULT_SUBTITLE_POS]
+        args += ["--zoom", f"{self.zoom_spin.value() / 100.0:.2f}"]
         if layout == "streamer":
             wc = self.webcam_edit.text().strip().strip('"').strip("'")
             if not wc:
@@ -1357,7 +1383,7 @@ class MainWindow(QMainWindow):
         for w in (self.start_btn, self.source_edit, self.pick_btn, self.clips_spin, self.length_spin,
                   self.zali_combo, self.lang_combo, self.ranges_edit, self.keep_check, self.change_out_btn,
                   self.ai_check, self.ai_cfg_btn, *self.layout_radios.values(), self.update_btn,
-                  self.subtitle_combo, self.webcam_edit, self.webcam_btn):
+                  self.subtitle_combo, self.zoom_spin, self.webcam_edit, self.webcam_btn):
             w.setEnabled(enabled)
         layout = self._current_layout()
         self.zali_combo.setEnabled(enabled and layout not in ("blur", "streamer"))

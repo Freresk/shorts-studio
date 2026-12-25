@@ -12,6 +12,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 import caption_positions as cap_pos
+from video_zoom import normalize as normalize_zoom
 
 ROOT = Path(__file__).resolve().parents[2]
 FFMPEG = str(ROOT / "video-tools" / "bin" / "ffmpeg.exe")
@@ -121,6 +122,16 @@ def _blur_cover(im: Image.Image, size: tuple[int, int], dim: float = 0.78) -> Im
     return Image.blend(Image.new("RGB", size, (0, 0, 0)), bg, dim)
 
 
+def _center_zoom(im: Image.Image, zoom: float = 1.0) -> Image.Image:
+    z = normalize_zoom(zoom)
+    if z <= 1.0001:
+        return im
+    w, h = im.size
+    cw, ch = max(1, int(round(w / z))), max(1, int(round(h / z)))
+    left, top = (w - cw) // 2, (h - ch) // 2
+    return im.crop((left, top, left + cw, top + ch)).resize((w, h), Image.Resampling.LANCZOS)
+
+
 def _draw_sample_caption(img: Image.Image, layout: str, subtitle_pos: str = cap_pos.DEFAULT_SUBTITLE_POS):
     """Show the same style/position as real captions: white words + yellow active word."""
     font_path = FONTS / "Montserrat-Black.ttf"
@@ -153,7 +164,8 @@ def make_layout_preview(layout: str, source_path: str | Path | None = None,
                         out_path: str | Path | None = None,
                         frame_cache: dict | None = None,
                         webcam_path: str | Path | None = None,
-                        subtitle_pos: str = cap_pos.DEFAULT_SUBTITLE_POS) -> dict:
+                        subtitle_pos: str = cap_pos.DEFAULT_SUBTITLE_POS,
+                        zoom: float = 1.0) -> dict:
     """Render a 540×960 example of `layout` and return info for the GUI.
 
     Returns {"path": Path, "used_source": bool, "used_zali": bool, "title": ..., "description": ...}.
@@ -202,7 +214,8 @@ def make_layout_preview(layout: str, source_path: str | Path | None = None,
         if zp is None:
             zp = demo_zali
 
-    frame = Image.open(frame_path).convert("RGB")
+    frame_orig = Image.open(frame_path).convert("RGB")
+    frame = _center_zoom(frame_orig, zoom)
     zali = Image.open(zp).convert("RGB") if zp is not None else None
 
     webcam_used = False
@@ -234,14 +247,14 @@ def make_layout_preview(layout: str, source_path: str | Path | None = None,
         canvas.paste(fg, (0, 0))
         canvas.paste(z, (0, VIDEO_H))
     elif layout == "split":
-        bg = _blur_cover(frame, (W, SPLIT_TOP), 0.80)
+        bg = _blur_cover(frame_orig, (W, SPLIT_TOP), 0.80)
         fg = ImageOps.fit(frame, (W, VIDEO_H), method=Image.Resampling.LANCZOS)
         z = ImageOps.fit(zali, (W, SPLIT_TOP), method=Image.Resampling.LANCZOS)
         canvas.paste(bg, (0, 0))
         canvas.paste(fg, (0, SPLIT_VIDEO_Y))
         canvas.paste(z, (0, SPLIT_TOP))
     elif layout == "blur":
-        bg = _blur_cover(frame, (W, H), 0.74)
+        bg = _blur_cover(frame_orig, (W, H), 0.74)
         fg = ImageOps.fit(frame, (W, VIDEO_H), method=Image.Resampling.LANCZOS)
         canvas.paste(bg, (0, 0))
         canvas.paste(fg, (0, BLUR_VIDEO_Y))
@@ -266,6 +279,7 @@ def make_layout_preview(layout: str, source_path: str | Path | None = None,
     return {
         "path": out, "used_source": used_source, "used_zali": zali_used,
         "used_webcam": webcam_used,
+        "zoom": normalize_zoom(zoom),
         "title": TITLES[layout], "description": DESCRIPTIONS[layout],
     }
 

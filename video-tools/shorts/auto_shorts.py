@@ -31,6 +31,7 @@ os.chdir(ROOT)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import shorts_config as sc
 from caption_positions import normalize as normalize_subtitle_pos
+from video_zoom import normalize as normalize_zoom
 
 FFMPEG = str(ROOT / "video-tools" / "bin" / "ffmpeg.exe")
 FFPROBE = str(ROOT / "video-tools" / "bin" / "ffprobe.exe")
@@ -254,13 +255,13 @@ def align_selections(selected, duration: float):
 # ---------------------------------------------------------------------------
 def _prep_one(args):
     from short_renderer import make_top_clip, make_clip_audio
-    i, src, local_start, nframes, cdir, layout, webcam, webcam_start = args
+    i, src, local_start, nframes, cdir, layout, webcam, webcam_start, zoom = args
     cdir = Path(cdir)
     cdir.mkdir(parents=True, exist_ok=True)
     top = cdir / "top.mp4"
     audio = cdir / "audio.wav"
     make_top_clip(str(src), float(local_start), int(nframes), str(top), layout=layout,
-                  webcam=webcam, webcam_start=webcam_start)
+                  webcam=webcam, webcam_start=webcam_start, zoom=zoom)
     make_clip_audio(str(src), float(local_start), int(nframes), str(audio))
     return i, str(top), str(audio)
 
@@ -414,6 +415,7 @@ def run_job(args) -> int:
     if layout not in ("classic", "split", "blur", "streamer"):
         raise RuntimeError("неизвестная раскладка: " + str(layout))
     subtitle_pos = normalize_subtitle_pos(getattr(args, "subtitle_pos", None))
+    zoom = normalize_zoom(getattr(args, "zoom", 1.0))
     webcam_path = None
     if layout == "streamer":
         raw_webcam = (getattr(args, "webcam", None) or "").strip().strip('"').strip("'")
@@ -428,6 +430,7 @@ def run_job(args) -> int:
         webcam_path = wp
     say("  раскладка: " + LAYOUT_TITLES.get(layout, layout))
     say("  субтитры: " + subtitle_pos)
+    say("  приближение исходного видео: " + str(int(round(zoom * 100))) + "%")
 
     TEMP_ROOT.mkdir(parents=True, exist_ok=True)
     cleanup_temp_root()
@@ -595,7 +598,8 @@ def run_job(args) -> int:
                 local_start = r["clip_start"]
             prep.append((i, src, local_start, r["nframes"], cdir, layout,
                          str(webcam_path) if webcam_path is not None else None,
-                         float(r["clip_start"]) if webcam_path is not None else 0.0))
+                         float(r["clip_start"]) if webcam_path is not None else 0.0,
+                         zoom))
         prepared = {}
         with ThreadPoolExecutor(max_workers=min(len(prep), 3)) as ex:
             futs = [ex.submit(_prep_one, p) for p in prep]
@@ -662,6 +666,8 @@ def run_job(args) -> int:
             "source": source_meta,
             "layout": layout,
             "subtitle_pos": subtitle_pos,
+            "zoom": zoom,
+            "zoom_percent": int(round(zoom * 100)),
             "webcam": webcam_path.name if webcam_path is not None else None,
             "publish_meta_ai": any(bool(c.get("meta_ai")) for c in clips_meta),
             "selection_mode": "manual" if args.ranges else ("auto-llm" if ai_used else "auto-smart"),
@@ -751,6 +757,8 @@ def main():
                     help="файл вебки для раскладки streamer; синхронизируется с основным видео по времени источника")
     ap.add_argument("--subtitle-pos", choices=["bottom", "below_middle", "middle"], default="below_middle",
                     help="вертикальное положение субтитров: bottom — снизу; below_middle — ниже середины; middle — посередине")
+    ap.add_argument("--zoom", type=float, default=1.0,
+                    help="приближение исходного видео: 1.0 = 100%%, 1.25 = 125%%; от 1.0 до 3.0 (центр кадра)")
     ap.add_argument("--ai", action="store_true", help="ИИ-отбор моментов через OpenAI-совместимый API (настройки в ai_settings.json)")
     ap.add_argument("--output-dir", default=None, help="куда сохранять готовые клипы (по умолчанию — Рабочий стол\\Shorts\\Готовые)")
     ap.add_argument("--keep-temp", action="store_true", help="не удалять временные файлы (для отладки)")
