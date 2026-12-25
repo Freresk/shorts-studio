@@ -12,7 +12,7 @@ PAYLOAD = HERE / "payload"
 ART = HERE / "artifacts"
 ART.mkdir(exist_ok=True)
 SEVEN = HERE / "tools" / "7zr.exe"
-VERSION = "1.2.2"
+VERSION = "1.3.0"
 PREFIX = f"ShortsStudio-Payload-{VERSION}"
 
 GROUPS = {

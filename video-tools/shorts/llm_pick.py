@@ -153,7 +153,6 @@ def _transcript_lines(transcript_path: str):
 def _prompt(count: int, length: float, tolerance: float, n_lines: int, transcript: str) -> list[dict]:
     min_len = max(6.0, length - tolerance - 2.0)
     max_len = length + tolerance + 2.0
-    min_ai_len = 6.0
     system = (
         "Ты — опытный редактор вирусных вертикальных Shorts. Твоя работа — выбрать из полной расшифровки "
         "самые интересные, смешные или эмоциональные моменты, которые можно выложить отдельным роликом. "
@@ -162,10 +161,14 @@ def _prompt(count: int, length: float, tolerance: float, n_lines: int, transcrip
     user = f"""Ниже расшифровка видео: каждая реплика имеет индекс [N], время и текст.
 
 Выбери РОВНО {count} лучших неперекрывающихся момента длительностью примерно {length:g} секунд
-(желательно от {min_len:.0f} до {max_len:.0f} секунд; длиннее {max_len:.0f} секунд — нельзя).
+(допустимо от {min_len:.0f} до {max_len:.0f} секунд; длиннее {max_len:.0f} секунд — нельзя).
 
-Если лучший самодостаточный момент получается короче {min_len:.0f} секунд, верни его как есть (не короче {min_ai_len:.0f} секунд):
-короткий яркий момент лучше, чем длинный с «водой». Не добивай его соседними репликами только ради длины.
+ДЛИНА — ОБЯЗАТЕЛЬНОЕ ТРЕБОВАНИЕ. Если источник — нарезка из коротких роликов/сюжетов, которые сами
+по себе короче {min_len:.0f} секунд, НЕ возвращай каждый короткий ролик отдельно: объедини несколько
+соседних по времени коротких сюжетов в один непрерывный момент длиной ~{length:g} секунд.
+Один момент = один непрерывный диапазон start..end; внутри него может быть несколько коротких сюжетов.
+Не добавляй в момент длинные паузы. Не возвращай диапазон длиннее {max_len:.0f} секунд:
+если история не помещается, сократи её до самой яркой части ~{length:g} секунд.
 
 Как выбирать:
 - момент должен быть понятен без контекста и иметь мини-сюжет: цепкое начало → развитие → яркая концовка/панчлайн;
@@ -238,6 +241,74 @@ def _to_indices(item: dict, sentences) -> tuple[int, int] | None:
     return si, ei
 
 
+def _expand_short_seed(sentences, si: int, ei: int, *, prev_end: float,
+                       next_seed_start: float, target: float, min_len: float,
+                       max_len: float) -> tuple[int, int] | None:
+    """Расширить короткий выбор ИИ соседними репликами до ~target секунд.
+
+    Расширение идёт по границам реплик, не пересекает уже собранные окна
+    (prev_end) и не заходит на следующий выбор ИИ (next_seed_start).
+    """
+    l, r = si, ei
+    start, end = sentences[l].start, sentences[r].end
+    dur = end - start
+    if dur > max_len + 1e-6:
+        return None
+    while dur < target:
+        candidates = []
+        if l > 0:
+            ns = sentences[l - 1].start
+            nd = end - ns
+            if ns >= prev_end - 1e-6 and nd <= max_len + 1e-6:
+                candidates.append((abs(nd - target), nd, "left"))
+        if r + 1 < len(sentences):
+            ne = sentences[r + 1].end
+            nd = ne - start
+            if ne <= next_seed_start + 1e-6 and nd <= max_len + 1e-6:
+                candidates.append((abs(nd - target), nd, "right"))
+        if not candidates:
+            break
+        candidates.sort(key=lambda x: (x[0], x[1]))
+        _, _nd, side = candidates[0]
+        if side == "left":
+            l -= 1
+            start = sentences[l].start
+        else:
+            r += 1
+            end = sentences[r].end
+        dur = end - start
+    if dur < min_len - 1e-6:
+        return None
+    return l, r
+
+
+def _trim_long_seed(sentences, si: int, ei: int, *, target: float,
+                    min_len: float, max_len: float) -> tuple[int, int] | None:
+    """Сократить слишком длинный выбор ИИ по границам реплик до ~target секунд."""
+    l, r = si, ei
+    while sentences[r].end - sentences[l].start > max_len + 1e-6:
+        candidates = []
+        if l < r:
+            nd = sentences[r].end - sentences[l + 1].start
+            if nd >= min_len - 1e-6:
+                candidates.append((abs(nd - target), nd, "left"))
+            nd = sentences[r - 1].end - sentences[l].start
+            if nd >= min_len - 1e-6:
+                candidates.append((abs(nd - target), nd, "right"))
+        if not candidates:
+            return None
+        candidates.sort(key=lambda x: (x[0], x[1]))
+        _, _nd, side = candidates[0]
+        if side == "left":
+            l += 1
+        else:
+            r -= 1
+    dur = sentences[r].end - sentences[l].start
+    if dur < min_len - 1e-6 or dur > max_len + 1e-6:
+        return None
+    return l, r
+
+
 # --------------------------------------------------------------------------- public entry point
 def pick_with_ai(transcript_path: str, audio_wav: str | None, count: int = 3,
                  length: float = 60.0, tolerance: float = 4.5, settings: dict | None = None):
@@ -266,8 +337,9 @@ def pick_with_ai(transcript_path: str, audio_wav: str | None, count: int = 3,
 
     min_len = max(6.0, length - tolerance - 2.0)
     max_len = length + tolerance + 2.0
-    min_ai_len = 6.0
-    selected = []
+    min_seed_len = 2.0
+    max_seed_len = max(max_len * 4.0, max_len + 120.0)
+    raw = []
     skipped = 0
     for item in clips:
         if not isinstance(item, dict):
@@ -282,26 +354,89 @@ def pick_with_ai(transcript_path: str, audio_wav: str | None, count: int = 3,
         si, ei = idx
         s0, e0 = sentences[si], sentences[ei]
         dur = e0.end - s0.start
-        if dur < min_ai_len or dur > max_len:
+        if dur < min_seed_len or dur > max_seed_len:
             skipped += 1
-            report["rejected"].append(f"{_ts(s0.start)}–{_ts(e0.end)}: {dur:.1f} с (нужно от {min_ai_len:.0f} до {max_len:.0f} с)")
+            report["rejected"].append(
+                f"{_ts(s0.start)}–{_ts(e0.end)}: {dur:.1f} с (цель ~{length:g} с, допустимый диапазон ответа "
+                f"{min_seed_len:.0f}–{max_seed_len:.0f} с)"
+            )
             continue
-        if any(not (e0.end + 0.5 <= x["start"] or s0.start - 0.5 >= x["end"]) for x in selected):
+        if any(not (e0.end + 0.5 <= x["start"] or s0.start - 0.5 >= x["end"]) for x in raw):
             skipped += 1
             report["rejected"].append(f"{_ts(s0.start)}–{_ts(e0.end)}: пересекается с другим моментом")
             continue
         title = str(item.get("title") or "").strip()[:160]
         reason = str(item.get("reason") or "").strip()[:400]
-        selected.append({
-            "start": s0.start, "end": e0.end, "score": None,
-            "ai": True, "llm_title": title,
-            "reasons": ["ИИ" + (": " + reason if reason else "")],
-            "first": s0.text, "last": e0.text, "features": {},
+        raw.append({
+            "si": si, "ei": ei, "start": s0.start, "end": e0.end, "dur": dur,
+            "title": title, "reason": reason,
         })
-        if len(selected) >= count:
+        if len(raw) >= count:
             break
 
+    # Короткие выборы ИИ расширяем соседними репликами до ~length с.
+    raw.sort(key=lambda x: x["start"])
+    selected = []
+    expanded_count = 0
+    trimmed_count = 0
+    prev_end = 0.0
+    for k, seed in enumerate(raw):
+        next_seed_start = raw[k + 1]["start"] if k + 1 < len(raw) else 1e12
+        si, ei = seed["si"], seed["ei"]
+        expanded = False
+        trimmed = False
+        if seed["dur"] > max_len + 1e-6:
+            res = _trim_long_seed(sentences, si, ei, target=float(length),
+                                  min_len=min_len, max_len=max_len)
+            if res is None:
+                skipped += 1
+                report["rejected"].append(
+                    f"{_ts(seed['start'])}–{_ts(seed['end'])}: не удалось сократить "
+                    f"{seed['dur']:.1f} с до {min_len:.0f}–{max_len:.0f} с"
+                )
+                continue
+            si, ei = res
+            trimmed = True
+        elif seed["dur"] < min_len - 1e-6:
+            res = _expand_short_seed(
+                sentences, si, ei, prev_end=prev_end, next_seed_start=next_seed_start,
+                target=float(length), min_len=min_len, max_len=max_len,
+            )
+            if res is None:
+                skipped += 1
+                report["rejected"].append(
+                    f"{_ts(seed['start'])}–{_ts(seed['end'])}: не удалось расширить "
+                    f"{seed['dur']:.1f} с до {min_len:.0f}–{max_len:.0f} с"
+                )
+                continue
+            si, ei = res
+            expanded = True
+        s0, e0 = sentences[si], sentences[ei]
+        start, end = s0.start, e0.end
+        if start < prev_end - 1e-6:
+            skipped += 1
+            report["rejected"].append(f"{_ts(start)}–{_ts(end)}: пересекается с другим моментом")
+            continue
+        suffix = ""
+        if expanded:
+            expanded_count += 1
+            suffix = f"; расширено соседними фрагментами с {seed['dur']:.1f} до {end - start:.1f} с"
+        elif trimmed:
+            trimmed_count += 1
+            suffix = f"; сокращено с {seed['dur']:.1f} до {end - start:.1f} с"
+        selected.append({
+            "start": start, "end": end, "score": None,
+            "ai": True, "llm_title": seed["title"],
+            "reasons": ["ИИ" + (": " + seed["reason"] if seed["reason"] else "") + suffix],
+            "first": s0.text, "last": e0.text, "features": {},
+            "ai_expanded": expanded, "ai_trimmed": trimmed,
+            "ai_original_duration": round(seed["dur"], 1),
+        })
+        prev_end = end
+
     report["ai_count"] = len(selected)
+    report["expanded"] = expanded_count
+    report["trimmed"] = trimmed_count
     # Если модель вернула меньше или часть ответа оказалась невалидной — добираем эвристикой.
     if len(selected) < count:
         try:

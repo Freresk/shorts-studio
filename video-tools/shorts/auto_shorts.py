@@ -543,11 +543,14 @@ def run_job(args) -> int:
                                 elif ai_count < args.clips:
                                     say(f"  ИИ выбрал {ai_count} из {args.clips} запрошенных; больше неперекрывающихся моментов не нашлось.")
                                 else:
-                                    say(f"  ИИ выбрал все {ai_count} момента за {time.time() - t_ai:.1f} с.")
+                                    say(f"  ИИ выбрал {ai_count} из {args.clips} (все запрошенные) за {time.time() - t_ai:.1f} с.")
                                 ai_durs = [float(r["end"]) - float(r["start"]) for r in ai_selected if r.get("ai")]
-                                if ai_durs and min(ai_durs) < args.length - args.tolerance - 2.0:
-                                    say(f"  Длительность выбора ИИ: {min(ai_durs):.1f}–{max(ai_durs):.1f} с; "
-                                        f"это короче желаемых ~{args.length:g} с — оставляю как выбрал ИИ.")
+                                if ai_durs:
+                                    say(f"  Длительность выбора ИИ: {min(ai_durs):.1f}–{max(ai_durs):.1f} с.")
+                                if rep.get("expanded"):
+                                    say(f"  Короткие моменты ИИ расширены соседними фрагментами до ~{args.length:g} с: {rep['expanded']}.")
+                                if rep.get("trimmed"):
+                                    say(f"  Длинные моменты ИИ сокращены до ~{args.length:g} с: {rep['trimmed']}.")
                                 if rep.get("rejected"):
                                     say("  Отклонено ИИ-вариантов: " + "; ".join(rep["rejected"][:3]))
                             else:
@@ -672,6 +675,8 @@ def run_job(args) -> int:
                 "zalipalka": z["id"] if z else None,
                 "zalipalka_title": z["title"] if z else "— (без залипалки)",
                 "ai": bool(r.get("ai")), "llm_title": r.get("llm_title") or "",
+                "ai_expanded": bool(r.get("ai_expanded")), "ai_trimmed": bool(r.get("ai_trimmed")),
+                "ai_original_duration": r.get("ai_original_duration"),
                 "text": r.get("text") or "",
             })
         try:
