@@ -1,5 +1,5 @@
 ﻿#define MyAppName "Shorts Студия"
-#define MyAppVersion "1.2.0"
+#define MyAppVersion "1.2.1"
 #define MyAppPublisher "Freresk"
 #define MyAppURL "https://github.com/Freresk/shorts-studio"
 
@@ -12,7 +12,7 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}/issues
 AppUpdatesURL={#MyAppURL}/releases
-VersionInfoVersion=1.2.0.0
+VersionInfoVersion=1.2.1.0
 VersionInfoProductName={#MyAppName}
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=Shorts Studio installer
@@ -21,7 +21,7 @@ DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=artifacts
-OutputBaseFilename=ShortsStudio-Setup-1.2.0
+OutputBaseFilename=ShortsStudio-Setup-1.2.1
 SetupIconFile=payload\video-tools\shorts\assets\shorts_studio.ico
 UninstallDisplayIcon={app}\video-tools\shorts\assets\shorts_studio.ico
 Compression=lzma2/max
@@ -41,11 +41,11 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 [Files]
 Source: "payload\shorts-README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "payload\shorts-README.md"; DestDir: "{userdesktop}\Shorts"; DestName: "Инструкция.md"; Flags: ignoreversion
-Source: "https://github.com/Freresk/shorts-studio/releases/download/v1.2.0/ShortsStudio-Payload-1.2.0-Core.7z"; DestName: "ShortsStudio-Payload-1.2.0-Core.7z"; DestDir: "{app}"; Hash: "9b0b4bb8bc51e761fb527115e42970c70e8445001b7b8c099381908947d4610e"; ExternalSize: 124755653; Flags: external download extractarchive recursesubdirs createallsubdirs ignoreversion
-Source: "https://github.com/Freresk/shorts-studio/releases/download/v1.2.0/ShortsStudio-Payload-1.2.0-Model-large.7z"; DestName: "ShortsStudio-Payload-1.2.0-Model-large.7z"; DestDir: "{app}"; Hash: "18a8e48851a47332f2c87c3bb7068808980ad8a5e8086658e03e46a4021aba78"; ExternalSize: 1461556113; Flags: external download extractarchive recursesubdirs createallsubdirs ignoreversion
-Source: "https://github.com/Freresk/shorts-studio/releases/download/v1.2.0/ShortsStudio-Payload-1.2.0-Model-small.7z"; DestName: "ShortsStudio-Payload-1.2.0-Model-small.7z"; DestDir: "{app}"; Hash: "4eb566d35eff7c44883a374229153d059c8874224259197304936a7a454ad30f"; ExternalSize: 441409400; Flags: external download extractarchive recursesubdirs createallsubdirs ignoreversion
-Source: "https://github.com/Freresk/shorts-studio/releases/download/v1.2.0/ShortsStudio-Payload-1.2.0-CUDA.7z"; DestName: "ShortsStudio-Payload-1.2.0-CUDA.7z"; DestDir: "{app}"; Hash: "d10b658fa62ccb2452a792c23ac82ca44e986fa59115a0418969f2c13b5ae569"; ExternalSize: 471760080; Flags: external download extractarchive recursesubdirs createallsubdirs ignoreversion
-Source: "https://github.com/Freresk/shorts-studio/releases/download/v1.2.0/ShortsStudio-Payload-1.2.0-Media.7z"; DestName: "ShortsStudio-Payload-1.2.0-Media.7z"; DestDir: "{app}"; Hash: "42b6f4f5fdeb46bda42a1624f478253607666be480f08c63f92f348ef90e3260"; ExternalSize: 688238983; Flags: external download extractarchive recursesubdirs createallsubdirs ignoreversion
+Source: "https://github.com/Freresk/shorts-studio/releases/download/v1.2.1/ShortsStudio-Payload-1.2.1-Core.7z"; DestName: "ShortsStudio-Payload-1.2.1-Core.7z"; DestDir: "{app}"; Hash: "59ce797c60f513e3f749662f74e6e0212b3683414d094d3d8b43d508832a44d9"; ExternalSize: 124756887; Flags: external download extractarchive recursesubdirs createallsubdirs ignoreversion
+Source: "https://github.com/Freresk/shorts-studio/releases/download/v1.2.1/ShortsStudio-Payload-1.2.1-Model-large.7z"; DestName: "ShortsStudio-Payload-1.2.1-Model-large.7z"; DestDir: "{app}"; Hash: "18a8e48851a47332f2c87c3bb7068808980ad8a5e8086658e03e46a4021aba78"; ExternalSize: 1461556113; Flags: external download extractarchive recursesubdirs createallsubdirs ignoreversion
+Source: "https://github.com/Freresk/shorts-studio/releases/download/v1.2.1/ShortsStudio-Payload-1.2.1-Model-small.7z"; DestName: "ShortsStudio-Payload-1.2.1-Model-small.7z"; DestDir: "{app}"; Hash: "4eb566d35eff7c44883a374229153d059c8874224259197304936a7a454ad30f"; ExternalSize: 441409400; Flags: external download extractarchive recursesubdirs createallsubdirs ignoreversion
+Source: "https://github.com/Freresk/shorts-studio/releases/download/v1.2.1/ShortsStudio-Payload-1.2.1-CUDA.7z"; DestName: "ShortsStudio-Payload-1.2.1-CUDA.7z"; DestDir: "{app}"; Hash: "d10b658fa62ccb2452a792c23ac82ca44e986fa59115a0418969f2c13b5ae569"; ExternalSize: 471760080; Flags: external download extractarchive recursesubdirs createallsubdirs ignoreversion
+Source: "https://github.com/Freresk/shorts-studio/releases/download/v1.2.1/ShortsStudio-Payload-1.2.1-Media.7z"; DestName: "ShortsStudio-Payload-1.2.1-Media.7z"; DestDir: "{app}"; Hash: "42b6f4f5fdeb46bda42a1624f478253607666be480f08c63f92f348ef90e3260"; ExternalSize: 688238983; Flags: external download extractarchive recursesubdirs createallsubdirs ignoreversion
 
 [Dirs]
 Name: "{userdesktop}\Shorts\Исходники"; Flags: uninsneveruninstall
