@@ -12,7 +12,9 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 import caption_positions as cap_pos
-from video_zoom import normalize as normalize_zoom, removes_blur as zoom_removes_blur
+from video_zoom import (normalize as normalize_zoom, removes_blur as zoom_removes_blur,
+                        progress as zoom_progress, viewport_height as zoom_viewport_height,
+                        zoom_for_viewport)
 
 ROOT = Path(__file__).resolve().parents[2]
 FFMPEG = str(ROOT / "video-tools" / "bin" / "ffmpeg.exe")
@@ -175,6 +177,7 @@ def make_layout_preview(layout: str, source_path: str | Path | None = None,
         layout = "classic"
     zoom = normalize_zoom(zoom)
     blur_removed = zoom_removes_blur(layout, zoom)
+    blur_progress = zoom_progress(zoom) if layout in ("split", "blur") else 0.0
     CACHE.mkdir(parents=True, exist_ok=True)
     out = Path(out_path) if out_path else CACHE / "layout_preview.png"
     demo_frame, demo_zali = ensure_demo_assets()
@@ -217,7 +220,6 @@ def make_layout_preview(layout: str, source_path: str | Path | None = None,
             zp = demo_zali
 
     frame_orig = Image.open(frame_path).convert("RGB")
-    frame = _center_zoom(frame_orig, zoom)
     zali = Image.open(zp).convert("RGB") if zp is not None else None
 
     webcam_used = False
@@ -244,34 +246,40 @@ def make_layout_preview(layout: str, source_path: str | Path | None = None,
 
     canvas = Image.new("RGB", (W, H), (5, 10, 22))
     if layout == "classic":
-        fg = ImageOps.fit(frame, (W, VIDEO_H), method=Image.Resampling.LANCZOS)
+        fg = _center_zoom(ImageOps.fit(frame_orig, (W, VIDEO_H), method=Image.Resampling.LANCZOS), zoom)
         z = ImageOps.fit(zali, (W, H - VIDEO_H), method=Image.Resampling.LANCZOS)
         canvas.paste(fg, (0, 0))
         canvas.paste(z, (0, VIDEO_H))
     elif layout == "split":
-        if blur_removed:
-            fg = ImageOps.fit(frame, (W, SPLIT_TOP), method=Image.Resampling.LANCZOS)
-            canvas.paste(fg, (0, 0))
+        if zoom <= 1.0001:
+            t, h_prev, alpha = 0.0, VIDEO_H, 1.0
         else:
-            bg = _blur_cover(frame_orig, (W, SPLIT_TOP), 0.80)
-            fg = ImageOps.fit(frame, (W, VIDEO_H), method=Image.Resampling.LANCZOS)
-            canvas.paste(bg, (0, 0))
-            canvas.paste(fg, (0, SPLIT_VIDEO_Y))
+            t = blur_progress
+            h_prev = zoom_viewport_height(VIDEO_H, SPLIT_TOP, zoom)
+            alpha = zoom_for_viewport(zoom, h_prev, VIDEO_H)
+        dim = 0.04 + (0.80 - 0.04) * (1 - t)
+        bg = _blur_cover(frame_orig, (W, SPLIT_TOP), dim)
+        fg = _center_zoom(ImageOps.fit(frame_orig, (W, h_prev), method=Image.Resampling.LANCZOS), alpha)
+        canvas.paste(bg, (0, 0))
+        canvas.paste(fg, (0, (SPLIT_TOP - h_prev) // 2))
         z = ImageOps.fit(zali, (W, SPLIT_TOP), method=Image.Resampling.LANCZOS)
         canvas.paste(z, (0, SPLIT_TOP))
     elif layout == "blur":
-        if blur_removed:
-            fg = ImageOps.fit(frame, (W, H), method=Image.Resampling.LANCZOS)
-            canvas.paste(fg, (0, 0))
+        if zoom <= 1.0001:
+            t, h_prev, alpha = 0.0, VIDEO_H, 1.0
         else:
-            bg = _blur_cover(frame_orig, (W, H), 0.74)
-            fg = ImageOps.fit(frame, (W, VIDEO_H), method=Image.Resampling.LANCZOS)
-            canvas.paste(bg, (0, 0))
-            canvas.paste(fg, (0, BLUR_VIDEO_Y))
+            t = blur_progress
+            h_prev = zoom_viewport_height(VIDEO_H, H, zoom)
+            alpha = zoom_for_viewport(zoom, h_prev, VIDEO_H)
+        dim = 0.04 + (0.74 - 0.04) * (1 - t)
+        bg = _blur_cover(frame_orig, (W, H), dim)
+        fg = _center_zoom(ImageOps.fit(frame_orig, (W, h_prev), method=Image.Resampling.LANCZOS), alpha)
+        canvas.paste(bg, (0, 0))
+        canvas.paste(fg, (0, (H - h_prev) // 2))
 
     if layout == "streamer":
         top = ImageOps.fit(webcam_img, (W, SPLIT_TOP), method=Image.Resampling.LANCZOS)
-        bottom = ImageOps.fit(frame, (W, H - SPLIT_TOP), method=Image.Resampling.LANCZOS)
+        bottom = _center_zoom(ImageOps.fit(frame_orig, (W, H - SPLIT_TOP), method=Image.Resampling.LANCZOS), zoom)
         canvas.paste(top, (0, 0))
         canvas.paste(bottom, (0, SPLIT_TOP))
 
@@ -287,16 +295,22 @@ def make_layout_preview(layout: str, source_path: str | Path | None = None,
     d.rounded_rectangle((W // 2 - 38, 8, W // 2 + 38, 18), radius=5, fill=(6, 13, 26, 255))
     rgba.save(out)
     info_title, info_desc = TITLES[layout], DESCRIPTIONS[layout]
-    if blur_removed and layout == "split":
-        info_title = "50 / 50 · БЕЗ БЛЮРА"
-        info_desc = "Приближение убрало блюр: видео заполняет верхнюю половину,\nснизу залипалка. Субтитры — по выбранному положению."
-    elif blur_removed and layout == "blur":
-        info_title = "ПРИБЛИЖЕНИЕ · БЕЗ БЛЮРА"
-        info_desc = "Приближение убрало блюр: видео занимает весь кадр.\nСубтитры — по выбранному положению."
+    if layout in ("split", "blur") and zoom > 1.0001:
+        if blur_removed:
+            if layout == "split":
+                info_title = "50 / 50 · БЕЗ БЛЮРА"
+                info_desc = "Приближение убрало блюр: видео заполняет верхнюю половину,\nснизу залипалка. Субтитры — по выбранному положению."
+            else:
+                info_title = "ПРИБЛИЖЕНИЕ · БЕЗ БЛЮРА"
+                info_desc = "Приближение убрало блюр: видео занимает весь кадр.\nСубтитры — по выбранному положению."
+        else:
+            info_title = "50 / 50 · БЛЮР УХОДИТ" if layout == "split" else "ПРИБЛИЖЕНИЕ · БЛЮР УХОДИТ"
+            tail = "Снизу залипалка; субтитры — по выбранному положению." if layout == "split" else "Субтитры — по выбранному положению."
+            info_desc = "Приближение: видео растёт, а блюр постепенно исчезает.\n" + tail
     return {
         "path": out, "used_source": used_source, "used_zali": zali_used,
         "used_webcam": webcam_used,
-        "zoom": zoom, "blur_removed": blur_removed,
+        "zoom": zoom, "blur_removed": blur_removed, "blur_progress": round(blur_progress, 4),
         "title": info_title, "description": info_desc,
     }
 

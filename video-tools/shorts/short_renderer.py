@@ -14,7 +14,8 @@ from PIL import Image
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from captions import CaptionRenderer, clip_chunks
 from caption_positions import geometry as subtitle_geometry
-from video_zoom import normalize as normalize_zoom, removes_blur as zoom_removes_blur
+from video_zoom import (normalize as normalize_zoom, progress as zoom_progress,
+                        viewport_height as zoom_viewport_height, zoom_for_viewport)
 
 FFMPEG = os.path.join("video-tools", "bin", "ffmpeg.exe")
 W, H, FPS = 1080, 1920, 30
@@ -99,8 +100,9 @@ def make_top_clip(source: str, start: float, nframes: int, out_path: str,
     split:   1080×960 top panel = blurred cover background + 1080×608 video centered.
     blur:    1080×1920 full base = strong blurred cover background + 1080×608 video centered.
 
-    При приближении (zoom > 1.0) в split и blur блюр убирается: видео занимает
-    всю верхнюю половину (split) или весь вертикальный кадр (blur).
+    При приближении (zoom > 1.0) в split и blur видео плавно увеличивается
+    от 1080×608 до всей доступной области, а блюр постепенно затухает; на 300 %
+    он исчезает полностью.
     """
     layout = (layout or "classic").lower()
     if layout not in LAYOUTS:
@@ -116,32 +118,37 @@ def make_top_clip(source: str, start: float, nframes: int, out_path: str,
     base = [FFMPEG, "-v", "error", "-y", "-ss", f"{start:.6f}", "-t", f"{dur + 0.2:.6f}", "-i", source, "-an"]
     tail = ["-r", "30", "-frames:v", str(nframes),
             "-c:v", "libx264", "-preset", "fast", "-crf", "12", "-pix_fmt", "yuv420p", out_path]
-    fg_filter = "[fg]" + _fill_filter(1080, 608, zoom, 0.45) + "[fgv];"
     if layout == "classic":
         cmd = base + ["-vf", "fps=30," + _fill_filter(TOP_W, TOP_H, zoom, 0.45)] + tail
-    elif layout == "split":
-        if zoom_removes_blur(layout, zoom):
-            # Приближение заполняет всю верхнюю половину; размытая подложка больше не нужна.
-            cmd = base + ["-vf", "fps=30," + _fill_filter(W, SPLIT_H, zoom, 0.45)] + tail
-            run(cmd)
-            return out_path
-        # small blurred cover for the top half, then the visible 16:9 video centered in it
-        bg = ("[bg]scale=135:120:force_original_aspect_ratio=increase:flags=bicubic,crop=135:120,"
-              "gblur=sigma=9,scale=1080:960:flags=bicubic,eq=brightness=-0.18:saturation=1.05[bgv];")
+    elif layout in ("split", "blur"):
+        avail = SPLIT_H if layout == "split" else H
+        small_h = 120 if layout == "split" else 240
+        base_b = -0.18 if layout == "split" else -0.20
+        base_s = 1.05 if layout == "split" else 1.06
+        base_sig = 9.0 if layout == "split" else 10.0
+        if zoom <= 1.0001:
+            # 100 %: привычная размытая подложка и видео 1080×608 по центру.
+            t, h, alpha = 0.0, TOP_H, 1.0
+        else:
+            t = zoom_progress(zoom)
+            h = zoom_viewport_height(TOP_H, avail, zoom)
+            alpha = zoom_for_viewport(zoom, h, TOP_H)
+            if h >= avail:
+                # 300 %: блюр полностью ушёл, видео занимает всю доступную область.
+                cmd = base + ["-vf", "fps=30," + _fill_filter(W, avail, alpha, 0.45)] + tail
+                run(cmd)
+                return out_path
+        y = (avail - h) // 2
+        # Полосы блюра сужаются вместе с ростом видео и постепенно темнеют.
+        b = base_b - 0.72 * t
+        sat = max(0.25, base_s * (1 - 0.70 * t))
+        sig = max(0.8, base_sig * (1 - 0.85 * t))
+        bg = (f"[bg]scale=135:{small_h}:force_original_aspect_ratio=increase:flags=bicubic,crop=135:{small_h},"
+              f"gblur=sigma={sig:.2f},scale=1080:{avail}:flags=bicubic,"
+              f"eq=brightness={b:.3f}:saturation={sat:.3f}[bgv];")
+        fg_filter = "[fg]" + _fill_filter(W, h, alpha, 0.45) + "[fgv];"
         fc = "[0:v]fps=30,split=2[bg][fg];" + bg + fg_filter + \
-             "[bgv][fgv]overlay=0:176:shortest=1,format=yuv420p[v]"
-        cmd = base + ["-filter_complex", fc, "-map", "[v]"] + tail
-    else:
-        if zoom_removes_blur(layout, zoom):
-            # Приближение заполняет весь вертикальный кадр; блюр сверху/снизу убирается.
-            cmd = base + ["-vf", "fps=30," + _fill_filter(W, H, zoom, 0.45)] + tail
-            run(cmd)
-            return out_path
-        # vertical cover background for the whole frame; original 16:9 video centered
-        bg = ("[bg]scale=135:240:force_original_aspect_ratio=increase:flags=bicubic,crop=135:240,"
-              "gblur=sigma=10,scale=1080:1920:flags=bicubic,eq=brightness=-0.20:saturation=1.06[bgv];")
-        fc = "[0:v]fps=30,split=2[bg][fg];" + bg + fg_filter + \
-             f"[bgv][fgv]overlay=0:{BLUR_TOP}:shortest=1,format=yuv420p[v]"
+             f"[bgv][fgv]overlay=0:{y}:shortest=1,format=yuv420p[v]"
         cmd = base + ["-filter_complex", fc, "-map", "[v]"] + tail
     run(cmd)
     return out_path

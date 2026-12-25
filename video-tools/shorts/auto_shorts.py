@@ -31,7 +31,8 @@ os.chdir(ROOT)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import shorts_config as sc
 from caption_positions import normalize as normalize_subtitle_pos
-from video_zoom import normalize as normalize_zoom, removes_blur as zoom_removes_blur
+from video_zoom import (normalize as normalize_zoom, removes_blur as zoom_removes_blur,
+                        progress as zoom_progress)
 
 FFMPEG = str(ROOT / "video-tools" / "bin" / "ffmpeg.exe")
 FFPROBE = str(ROOT / "video-tools" / "bin" / "ffprobe.exe")
@@ -431,8 +432,11 @@ def run_job(args) -> int:
     say("  раскладка: " + LAYOUT_TITLES.get(layout, layout))
     say("  субтитры: " + subtitle_pos)
     say("  приближение исходного видео: " + str(int(round(zoom * 100))) + "%")
-    if zoom_removes_blur(layout, zoom):
-        say("  блюр убран приближением: " + ("видео заполняет верхнюю половину" if layout == "split" else "видео заполняет весь кадр"))
+    if layout in ("split", "blur") and zoom > 1.0001:
+        if zoom_removes_blur(layout, zoom):
+            say("  блюр убран приближением: " + ("видео заполняет верхнюю половину" if layout == "split" else "видео заполняет весь кадр"))
+        else:
+            say(f"  блюр исчезает постепенно: {int(round(zoom_progress(zoom) * 100))}% пути (100% → 300%)")
 
     TEMP_ROOT.mkdir(parents=True, exist_ok=True)
     cleanup_temp_root()
@@ -671,6 +675,7 @@ def run_job(args) -> int:
             "zoom": zoom,
             "zoom_percent": int(round(zoom * 100)),
             "blur_removed": bool(zoom_removes_blur(layout, zoom)),
+            "blur_fade": round(zoom_progress(zoom) if layout in ("split", "blur") else 0.0, 4),
             "webcam": webcam_path.name if webcam_path is not None else None,
             "publish_meta_ai": any(bool(c.get("meta_ai")) for c in clips_meta),
             "selection_mode": "manual" if args.ranges else ("auto-llm" if ai_used else "auto-smart"),
