@@ -24,6 +24,7 @@ DEFAULT_SETTINGS = {
     "model": DEFAULT_MODEL,
 }
 MAX_TRANSCRIPT_CHARS = 100_000
+LAST_PICK_REPORT: dict = {}
 
 
 class LLMError(RuntimeError):
@@ -152,6 +153,7 @@ def _transcript_lines(transcript_path: str):
 def _prompt(count: int, length: float, tolerance: float, n_lines: int, transcript: str) -> list[dict]:
     min_len = max(6.0, length - tolerance - 2.0)
     max_len = length + tolerance + 2.0
+    min_ai_len = 6.0
     system = (
         "Ты — опытный редактор вирусных вертикальных Shorts. Твоя работа — выбрать из полной расшифровки "
         "самые интересные, смешные или эмоциональные моменты, которые можно выложить отдельным роликом. "
@@ -159,7 +161,11 @@ def _prompt(count: int, length: float, tolerance: float, n_lines: int, transcrip
     )
     user = f"""Ниже расшифровка видео: каждая реплика имеет индекс [N], время и текст.
 
-Выбери РОВНО {count} лучших неперекрывающихся момента длительностью примерно {length:g} секунд (допустимо от {min_len:.0f} до {max_len:.0f} секунд).
+Выбери РОВНО {count} лучших неперекрывающихся момента длительностью примерно {length:g} секунд
+(желательно от {min_len:.0f} до {max_len:.0f} секунд; длиннее {max_len:.0f} секунд — нельзя).
+
+Если лучший самодостаточный момент получается короче {min_len:.0f} секунд, верни его как есть (не короче {min_ai_len:.0f} секунд):
+короткий яркий момент лучше, чем длинный с «водой». Не добивай его соседними репликами только ради длины.
 
 Как выбирать:
 - момент должен быть понятен без контекста и иметь мини-сюжет: цепкое начало → развитие → яркая концовка/панчлайн;
@@ -238,6 +244,9 @@ def pick_with_ai(transcript_path: str, audio_wav: str | None, count: int = 3,
     """Ask the LLM for moments; returns selected rows compatible with auto_shorts."""
     import smart_pick
 
+    report = {"requested": count, "returned": 0, "ai_count": 0, "fallback_count": 0, "rejected": []}
+    LAST_PICK_REPORT.clear()
+    LAST_PICK_REPORT.update(report)
     s = settings or load_settings()
     if not has_key(s):
         raise LLMError("не задан API-ключ")
@@ -253,27 +262,33 @@ def pick_with_ai(transcript_path: str, audio_wav: str | None, count: int = 3,
     clips = obj.get("clips") or obj.get("moments") or obj.get("results") or []
     if not isinstance(clips, list):
         raise LLMError("в ответе ИИ нет списка clips")
+    report["returned"] = len(clips)
 
     min_len = max(6.0, length - tolerance - 2.0)
     max_len = length + tolerance + 2.0
+    min_ai_len = 6.0
     selected = []
     skipped = 0
     for item in clips:
         if not isinstance(item, dict):
             skipped += 1
+            report["rejected"].append("элемент не объект")
             continue
         idx = _to_indices(item, sentences)
         if idx is None:
             skipped += 1
+            report["rejected"].append("не указаны корректные start/end")
             continue
         si, ei = idx
         s0, e0 = sentences[si], sentences[ei]
         dur = e0.end - s0.start
-        if dur < min_len or dur > max_len:
+        if dur < min_ai_len or dur > max_len:
             skipped += 1
+            report["rejected"].append(f"{_ts(s0.start)}–{_ts(e0.end)}: {dur:.1f} с (нужно от {min_ai_len:.0f} до {max_len:.0f} с)")
             continue
         if any(not (e0.end + 0.5 <= x["start"] or s0.start - 0.5 >= x["end"]) for x in selected):
             skipped += 1
+            report["rejected"].append(f"{_ts(s0.start)}–{_ts(e0.end)}: пересекается с другим моментом")
             continue
         title = str(item.get("title") or "").strip()[:160]
         reason = str(item.get("reason") or "").strip()[:400]
@@ -286,6 +301,7 @@ def pick_with_ai(transcript_path: str, audio_wav: str | None, count: int = 3,
         if len(selected) >= count:
             break
 
+    report["ai_count"] = len(selected)
     # Если модель вернула меньше или часть ответа оказалась невалидной — добираем эвристикой.
     if len(selected) < count:
         try:
@@ -303,8 +319,11 @@ def pick_with_ai(transcript_path: str, audio_wav: str | None, count: int = 3,
                 selected.append(r)
                 if len(selected) >= count:
                     break
+            report["fallback_count"] = len(selected) - report["ai_count"]
         except Exception:
             pass
+    LAST_PICK_REPORT.clear()
+    LAST_PICK_REPORT.update(report)
     if not selected:
         raise LLMError("ИИ не вернул валидных моментов (пропущено: %d)" % skipped)
     selected.sort(key=lambda x: x["start"])

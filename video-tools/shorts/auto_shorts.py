@@ -532,9 +532,30 @@ def run_job(args) -> int:
                             length=args.length, tolerance=args.tolerance,
                         )
                         if ai_selected:
-                            selected = ai_selected
-                            ai_used = True
-                            say(f"  ИИ выбрал моменты за {time.time() - t_ai:.1f} с.")
+                            ai_count = sum(1 for r in ai_selected if r.get("ai"))
+                            fallback_count = len(ai_selected) - ai_count
+                            rep = getattr(llm_pick, "LAST_PICK_REPORT", {}) or {}
+                            if ai_count:
+                                selected = ai_selected
+                                ai_used = True
+                                if fallback_count:
+                                    say(f"  ИИ выбрал {ai_count} из {args.clips}; ещё {fallback_count} — добор обычным отбором.")
+                                elif ai_count < args.clips:
+                                    say(f"  ИИ выбрал {ai_count} из {args.clips} запрошенных; больше неперекрывающихся моментов не нашлось.")
+                                else:
+                                    say(f"  ИИ выбрал все {ai_count} момента за {time.time() - t_ai:.1f} с.")
+                                ai_durs = [float(r["end"]) - float(r["start"]) for r in ai_selected if r.get("ai")]
+                                if ai_durs and min(ai_durs) < args.length - args.tolerance - 2.0:
+                                    say(f"  Длительность выбора ИИ: {min(ai_durs):.1f}–{max(ai_durs):.1f} с; "
+                                        f"это короче желаемых ~{args.length:g} с — оставляю как выбрал ИИ.")
+                                if rep.get("rejected"):
+                                    say("  Отклонено ИИ-вариантов: " + "; ".join(rep["rejected"][:3]))
+                            else:
+                                say(f"  ИИ не выбрал подходящих моментов за {time.time() - t_ai:.1f} с — работаю обычным отбором.")
+                                if rep.get("rejected"):
+                                    say("  Причины: " + "; ".join(rep["rejected"][:3]))
+                                elif rep.get("returned") == 0:
+                                    say("  ИИ вернул пустой список clips.")
                 except Exception as e:
                     say("  ! ИИ-отбор недоступен: " + str(e)[:500])
                     say("    Использую обычный отбор.")
