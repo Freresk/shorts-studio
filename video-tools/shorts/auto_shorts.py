@@ -31,7 +31,7 @@ os.chdir(ROOT)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import shorts_config as sc
 from caption_positions import normalize as normalize_subtitle_pos
-from video_zoom import normalize as normalize_zoom
+from video_zoom import normalize as normalize_zoom, removes_blur as zoom_removes_blur
 
 FFMPEG = str(ROOT / "video-tools" / "bin" / "ffmpeg.exe")
 FFPROBE = str(ROOT / "video-tools" / "bin" / "ffprobe.exe")
@@ -431,6 +431,8 @@ def run_job(args) -> int:
     say("  раскладка: " + LAYOUT_TITLES.get(layout, layout))
     say("  субтитры: " + subtitle_pos)
     say("  приближение исходного видео: " + str(int(round(zoom * 100))) + "%")
+    if zoom_removes_blur(layout, zoom):
+        say("  блюр убран приближением: " + ("видео заполняет верхнюю половину" if layout == "split" else "видео заполняет весь кадр"))
 
     TEMP_ROOT.mkdir(parents=True, exist_ok=True)
     cleanup_temp_root()
@@ -668,6 +670,7 @@ def run_job(args) -> int:
             "subtitle_pos": subtitle_pos,
             "zoom": zoom,
             "zoom_percent": int(round(zoom * 100)),
+            "blur_removed": bool(zoom_removes_blur(layout, zoom)),
             "webcam": webcam_path.name if webcam_path is not None else None,
             "publish_meta_ai": any(bool(c.get("meta_ai")) for c in clips_meta),
             "selection_mode": "manual" if args.ranges else ("auto-llm" if ai_used else "auto-smart"),

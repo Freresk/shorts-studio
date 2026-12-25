@@ -18,3 +18,8 @@ def normalize(value) -> float:
 
 def percent(value) -> int:
     return int(round(normalize(value) * 100))
+
+
+def removes_blur(layout: str, value) -> bool:
+    """В «50/50» и «центр + блюр» приближение освобождает место от блюра."""
+    return (layout or "").lower() in ("split", "blur") and normalize(value) > 1.0001

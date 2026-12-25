@@ -12,7 +12,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 import caption_positions as cap_pos
-from video_zoom import normalize as normalize_zoom
+from video_zoom import normalize as normalize_zoom, removes_blur as zoom_removes_blur
 
 ROOT = Path(__file__).resolve().parents[2]
 FFMPEG = str(ROOT / "video-tools" / "bin" / "ffmpeg.exe")
@@ -173,6 +173,8 @@ def make_layout_preview(layout: str, source_path: str | Path | None = None,
     layout = (layout or "classic").lower()
     if layout not in TITLES:
         layout = "classic"
+    zoom = normalize_zoom(zoom)
+    blur_removed = zoom_removes_blur(layout, zoom)
     CACHE.mkdir(parents=True, exist_ok=True)
     out = Path(out_path) if out_path else CACHE / "layout_preview.png"
     demo_frame, demo_zali = ensure_demo_assets()
@@ -247,17 +249,25 @@ def make_layout_preview(layout: str, source_path: str | Path | None = None,
         canvas.paste(fg, (0, 0))
         canvas.paste(z, (0, VIDEO_H))
     elif layout == "split":
-        bg = _blur_cover(frame_orig, (W, SPLIT_TOP), 0.80)
-        fg = ImageOps.fit(frame, (W, VIDEO_H), method=Image.Resampling.LANCZOS)
+        if blur_removed:
+            fg = ImageOps.fit(frame, (W, SPLIT_TOP), method=Image.Resampling.LANCZOS)
+            canvas.paste(fg, (0, 0))
+        else:
+            bg = _blur_cover(frame_orig, (W, SPLIT_TOP), 0.80)
+            fg = ImageOps.fit(frame, (W, VIDEO_H), method=Image.Resampling.LANCZOS)
+            canvas.paste(bg, (0, 0))
+            canvas.paste(fg, (0, SPLIT_VIDEO_Y))
         z = ImageOps.fit(zali, (W, SPLIT_TOP), method=Image.Resampling.LANCZOS)
-        canvas.paste(bg, (0, 0))
-        canvas.paste(fg, (0, SPLIT_VIDEO_Y))
         canvas.paste(z, (0, SPLIT_TOP))
     elif layout == "blur":
-        bg = _blur_cover(frame_orig, (W, H), 0.74)
-        fg = ImageOps.fit(frame, (W, VIDEO_H), method=Image.Resampling.LANCZOS)
-        canvas.paste(bg, (0, 0))
-        canvas.paste(fg, (0, BLUR_VIDEO_Y))
+        if blur_removed:
+            fg = ImageOps.fit(frame, (W, H), method=Image.Resampling.LANCZOS)
+            canvas.paste(fg, (0, 0))
+        else:
+            bg = _blur_cover(frame_orig, (W, H), 0.74)
+            fg = ImageOps.fit(frame, (W, VIDEO_H), method=Image.Resampling.LANCZOS)
+            canvas.paste(bg, (0, 0))
+            canvas.paste(fg, (0, BLUR_VIDEO_Y))
 
     if layout == "streamer":
         top = ImageOps.fit(webcam_img, (W, SPLIT_TOP), method=Image.Resampling.LANCZOS)
@@ -276,11 +286,18 @@ def make_layout_preview(layout: str, source_path: str | Path | None = None,
     d.rounded_rectangle((1, 1, W - 2, H - 2), radius=30, outline=(70, 112, 184, 255), width=2)
     d.rounded_rectangle((W // 2 - 38, 8, W // 2 + 38, 18), radius=5, fill=(6, 13, 26, 255))
     rgba.save(out)
+    info_title, info_desc = TITLES[layout], DESCRIPTIONS[layout]
+    if blur_removed and layout == "split":
+        info_title = "50 / 50 · БЕЗ БЛЮРА"
+        info_desc = "Приближение убрало блюр: видео заполняет верхнюю половину,\nснизу залипалка. Субтитры — по выбранному положению."
+    elif blur_removed and layout == "blur":
+        info_title = "ПРИБЛИЖЕНИЕ · БЕЗ БЛЮРА"
+        info_desc = "Приближение убрало блюр: видео занимает весь кадр.\nСубтитры — по выбранному положению."
     return {
         "path": out, "used_source": used_source, "used_zali": zali_used,
         "used_webcam": webcam_used,
-        "zoom": normalize_zoom(zoom),
-        "title": TITLES[layout], "description": DESCRIPTIONS[layout],
+        "zoom": zoom, "blur_removed": blur_removed,
+        "title": info_title, "description": info_desc,
     }
 
 

@@ -827,6 +827,7 @@ class MainWindow(QMainWindow):
         self.zoom_spin.setSuffix(" %")
         self.zoom_spin.setToolTip(
             "Приближение исходного видео: 100% — без приближения, 150% — в 1,5 раза ближе к центру, максимум 300%. "
+            "При значении выше 100% в «50/50» и «центр + блюр» размытый фон убирается: видео занимает всю верхнюю половину или весь кадр. "
             "Залипалка и субтитры не меняются; в формате стримера приближается экран (нижняя панель)."
         )
         self.zoom_spin.valueChanged.connect(self._schedule_layout_preview)
@@ -1119,6 +1120,8 @@ class MainWindow(QMainWindow):
                     notes.append("Вебка не выбрана — показан пример; выбери файл вебки.")
             else:
                 notes.append("Без залипалки.")
+            if info.get("blur_removed"):
+                notes.append("Блюр убран: видео занимает " + ("верхнюю половину." if layout == "split" else "весь кадр."))
             if zoom > 1.005:
                 notes.append(f"Приближение: {int(round(zoom * 100))}%.")
             self.layout_source_note.setText(" ".join(notes))

@@ -14,7 +14,7 @@ from PIL import Image
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from captions import CaptionRenderer, clip_chunks
 from caption_positions import geometry as subtitle_geometry
-from video_zoom import normalize as normalize_zoom
+from video_zoom import normalize as normalize_zoom, removes_blur as zoom_removes_blur
 
 FFMPEG = os.path.join("video-tools", "bin", "ffmpeg.exe")
 W, H, FPS = 1080, 1920, 30
@@ -98,10 +98,14 @@ def make_top_clip(source: str, start: float, nframes: int, out_path: str,
     classic: 1080×608 top panel (as before).
     split:   1080×960 top panel = blurred cover background + 1080×608 video centered.
     blur:    1080×1920 full base = strong blurred cover background + 1080×608 video centered.
+
+    При приближении (zoom > 1.0) в split и blur блюр убирается: видео занимает
+    всю верхнюю половину (split) или весь вертикальный кадр (blur).
     """
     layout = (layout or "classic").lower()
     if layout not in LAYOUTS:
         raise ValueError("unknown layout: %r" % layout)
+    zoom = normalize_zoom(zoom)
     if layout == "streamer":
         if not webcam:
             raise ValueError("для раскладки «Стример» нужен файл вебки")
@@ -116,6 +120,11 @@ def make_top_clip(source: str, start: float, nframes: int, out_path: str,
     if layout == "classic":
         cmd = base + ["-vf", "fps=30," + _fill_filter(TOP_W, TOP_H, zoom, 0.45)] + tail
     elif layout == "split":
+        if zoom_removes_blur(layout, zoom):
+            # Приближение заполняет всю верхнюю половину; размытая подложка больше не нужна.
+            cmd = base + ["-vf", "fps=30," + _fill_filter(W, SPLIT_H, zoom, 0.45)] + tail
+            run(cmd)
+            return out_path
         # small blurred cover for the top half, then the visible 16:9 video centered in it
         bg = ("[bg]scale=135:120:force_original_aspect_ratio=increase:flags=bicubic,crop=135:120,"
               "gblur=sigma=9,scale=1080:960:flags=bicubic,eq=brightness=-0.18:saturation=1.05[bgv];")
@@ -123,6 +132,11 @@ def make_top_clip(source: str, start: float, nframes: int, out_path: str,
              "[bgv][fgv]overlay=0:176:shortest=1,format=yuv420p[v]"
         cmd = base + ["-filter_complex", fc, "-map", "[v]"] + tail
     else:
+        if zoom_removes_blur(layout, zoom):
+            # Приближение заполняет весь вертикальный кадр; блюр сверху/снизу убирается.
+            cmd = base + ["-vf", "fps=30," + _fill_filter(W, H, zoom, 0.45)] + tail
+            run(cmd)
+            return out_path
         # vertical cover background for the whole frame; original 16:9 video centered
         bg = ("[bg]scale=135:240:force_original_aspect_ratio=increase:flags=bicubic,crop=135:240,"
               "gblur=sigma=10,scale=1080:1920:flags=bicubic,eq=brightness=-0.20:saturation=1.06[bgv];")
