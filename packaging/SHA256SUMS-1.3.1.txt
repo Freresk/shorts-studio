@@ -1,0 +1,7 @@
+1c32a749c7895bc80a947ded747439d8c788a8ebc1f4204bd33e80775a01ece2  ShortsStudio-Setup-1.3.1.exe
+
+115ca051e6c1f32d0a5c603b89a442e7f2c6ec88af8adc80b5133208edc4c7ee  ShortsStudio-Payload-1.3.1-Core.7z
+18a8e48851a47332f2c87c3bb7068808980ad8a5e8086658e03e46a4021aba78  ShortsStudio-Payload-1.3.1-Model-large.7z
+4eb566d35eff7c44883a374229153d059c8874224259197304936a7a454ad30f  ShortsStudio-Payload-1.3.1-Model-small.7z
+d10b658fa62ccb2452a792c23ac82ca44e986fa59115a0418969f2c13b5ae569  ShortsStudio-Payload-1.3.1-CUDA.7z
+42b6f4f5fdeb46bda42a1624f478253607666be480f08c63f92f348ef90e3260  ShortsStudio-Payload-1.3.1-Media.7z

@@ -1,37 +1,37 @@
 [
   {
-    "name": "ShortsStudio-Payload-1.3.0-Core.7z",
-    "size": 124758966,
-    "sha256": "09dff9a471f27da8e0016039fe8e5db0fb7258f88a5636a2f126d21d866b5cd2",
+    "name": "ShortsStudio-Payload-1.3.1-Core.7z",
+    "size": 124759353,
+    "sha256": "115ca051e6c1f32d0a5c603b89a442e7f2c6ec88af8adc80b5133208edc4c7ee",
     "group": "Core",
-    "seconds": 33.8
+    "seconds": 31.6
   },
   {
-    "name": "ShortsStudio-Payload-1.3.0-Model-large.7z",
+    "name": "ShortsStudio-Payload-1.3.1-Model-large.7z",
     "size": 1461556113,
     "sha256": "18a8e48851a47332f2c87c3bb7068808980ad8a5e8086658e03e46a4021aba78",
     "group": "Model-large",
-    "seconds": 43.2
+    "seconds": 49.8
   },
   {
-    "name": "ShortsStudio-Payload-1.3.0-Model-small.7z",
+    "name": "ShortsStudio-Payload-1.3.1-Model-small.7z",
     "size": 441409400,
     "sha256": "4eb566d35eff7c44883a374229153d059c8874224259197304936a7a454ad30f",
     "group": "Model-small",
-    "seconds": 14.4
+    "seconds": 15.7
   },
   {
-    "name": "ShortsStudio-Payload-1.3.0-CUDA.7z",
+    "name": "ShortsStudio-Payload-1.3.1-CUDA.7z",
     "size": 471760080,
     "sha256": "d10b658fa62ccb2452a792c23ac82ca44e986fa59115a0418969f2c13b5ae569",
     "group": "CUDA",
-    "seconds": 16.1
+    "seconds": 17.5
   },
   {
-    "name": "ShortsStudio-Payload-1.3.0-Media.7z",
+    "name": "ShortsStudio-Payload-1.3.1-Media.7z",
     "size": 688238983,
     "sha256": "42b6f4f5fdeb46bda42a1624f478253607666be480f08c63f92f348ef90e3260",
     "group": "Media",
-    "seconds": 24.9
+    "seconds": 25.9
   }
 ]
