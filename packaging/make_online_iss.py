@@ -9,7 +9,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ART = HERE / "artifacts"
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 OWNER = "Freresk"
 REPO = "shorts-studio"
 TAG = f"v{VERSION}"

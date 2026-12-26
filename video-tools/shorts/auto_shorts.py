@@ -197,8 +197,18 @@ def choose_ranges(smart_mod, transcript_path: Path, audio_wav: Path, duration: f
                   count: int, length: float, tolerance: float, range_spec=None):
     if range_spec:
         rr = parse_ranges(range_spec)
-        return [{"start": a, "end": b, "score": None, "reasons": ["указано вручную"],
-                 "first": "", "last": "", "features": {}, "manual": True} for a, b in rr]
+        if not rr:
+            raise ValueError("не указаны моменты для ручной нарезки")
+        for a, b in rr:
+            if a >= duration:
+                raise ValueError(
+                    f"момент {fmt_time(a)}–{fmt_time(b)} начинается за пределами видео "
+                    f"({fmt_time(duration)})"
+                )
+        selected = [{"start": a, "end": b, "score": None, "reasons": ["указано вручную"],
+                     "first": "", "last": "", "features": {}, "manual": True} for a, b in rr]
+        # Тот же формат, что и у умного отбора: список моментов + кандидаты + реплики.
+        return selected, [], []
     selected, rows, sentences = smart_mod.pick_highlights(str(transcript_path), str(audio_wav), count=count,
                                                           length=length, tolerance=tolerance)
     if len(selected) < count:
